@@ -173,14 +173,14 @@ namespace BX.SJ
 
             return count;
         }
-        /// <inheritdoc cref="Escape{TSelf}(TSelf, Action{TSelf, char}, ReadOnlySpan{char}, bool)"/>
+        /// <inheritdoc cref="Escape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Escape(ReadOnlySpan<char> content, bool asciiOnly = false)
         {
             var sb = new StringBuilder(content.Length + (content.Length / 2)); // Content is "shorter"
             Escape(sb, SbAppendSpan, content, asciiOnly);
             return sb.ToString();
         }
-        /// <inheritdoc cref="Escape{TSelf}(TSelf, Action{TSelf, char}, ReadOnlySpan{char}, bool)"/>
+        /// <inheritdoc cref="Escape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Escape(string content, bool asciiOnly = false) =>
             Escape(content.AsSpan(), asciiOnly);
 
@@ -232,16 +232,16 @@ namespace BX.SJ
                     {
                         case '"':
                         case '\\':
-                            ueChars[0] = cur;                            
+                            ueChars[0] = cur;
                             break;
                         case 'b':
-                            ueChars[0] = '\b';                            
+                            ueChars[0] = '\b';
                             break;
                         case 'f':
-                            ueChars[0] = '\f';                            
+                            ueChars[0] = '\f';
                             break;
                         case 'n':
-                            ueChars[0] = '\n';                            
+                            ueChars[0] = '\n';
                             break;
                         case 'r':
                             ueChars[0] = '\r';
@@ -312,14 +312,14 @@ namespace BX.SJ
 
             return count;
         }
-        /// <inheritdoc cref="Unescape{TSelf}(TSelf, Action{TSelf, char}, ReadOnlySpan{char}, bool)"/>
+        /// <inheritdoc cref="Unescape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Unescape(ReadOnlySpan<char> content, bool allowInvalidEscapes = true)
         {
             var sb = new StringBuilder(content.Length); // Content is "longer"
             Unescape(sb, SbAppendSpan, content, allowInvalidEscapes);
             return sb.ToString();
         }
-        /// <inheritdoc cref="Unescape{TSelf}(TSelf, Action{TSelf, char}, ReadOnlySpan{char}, bool)"/>
+        /// <inheritdoc cref="Unescape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         /// <returns><see cref="string.Empty"/> if <paramref name="content"/> is null or empty, otherwise the escaped string.</returns>
         public static string Unescape(string content, bool allowInvalidEscapes = true)
         {

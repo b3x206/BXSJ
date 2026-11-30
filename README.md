@@ -20,8 +20,9 @@ _(all tests pass, benchmarks are consistent, slightly worse or slightly improved
   * [ ] Require `ReadOnlySpan<char>` for `Read()`
   * [ ] Turn `SJReader.Value` into a `ref struct` containing reference to the written value
 * [ ] Add maximum contiguous token length to `SJReader` (for everything, capture size cannot exceed a certain size)
-* [ ] Exclusively use `Span<char>` (better if stored in the heap or using a shared buffer..) for `SJWriter`
-  * [ ] Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..
+* [ ] Exclusively use provided `Span<char>` buffer (better if stored in the heap or using a shared buffer..) for `SJWriter`.
+  * [ ] If the `Span<char>` that is to be provided is a heap buffer, we can use `SetData` or a generic heap resource that is Span-like (`Memory<char>`, but that has low performance and could be non-contiguous).
+  * [ ] OR Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..
 
 ## Examples
 
@@ -57,9 +58,9 @@ static Vector3 ReadVector3(SJReader reader, SJReader.Value root)
 }
 
 const string data = @"{ ""x"": 42.0, ""y"": -42.0, ""z"": 0.0 }";
-var reader = new SJReader(new SJStringReader(data));
+var reader = new SJReader();
 
-for (SJReader.Value root = reader.Read(); !reader.S.ended; root = reader.Read())
+for (SJReader.Value root = reader.Read(data); !reader.S.ended; root = reader.Read(data))
 {
     // Can conditionally skip the irrelevant values here if it exists.
     Console.WriteLine($"Saved Position : {ReadVector3(reader, root)}");

@@ -30,6 +30,7 @@ public sealed class EscapeUnitTests
             string notFixedSb = sb.ToString(1, sb.Length - 2);
             if (asciiOnly)
             {
+                // No extended ASCII, this is UTF-whatever
                 Assert.IsTrue(notFixedSb.All(c => c <= sbyte.MaxValue), $"All characters must be ascii on escaped string\n> '{notFixedSb}'");
             }
 

@@ -542,7 +542,7 @@ Fields + Properties available : {fieldsAndProperties}");
         using var r = new SJReader(FromString(CreateMaxRecursiveString("{}", count - 1)))
         {
             maxDepth = 0,         // Disable depth checks
-            MaxStateCount = count // Count inclusive (error case handling is done in seperate method and usually occurs in full push or empty pop)
+            maxStateCount = count // Count inclusive (error case handling is done in seperate method and usually occurs in full push or empty pop)
         };
 
         // Pop after second key entry and expect second key again.
@@ -591,7 +591,7 @@ Fields + Properties available : {fieldsAndProperties}");
 
         using var r = new SJReader(FromString("0"))
         {
-            MaxStateCount = count,
+            maxStateCount = count,
         };
 
         // Stacking does not set error.
