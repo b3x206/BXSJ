@@ -1,134 +1,419 @@
-﻿//using System;
-//using System.IO;
-//using System.Text;
+﻿using System;
+using System.Buffers;
+using System.Text;
 
-// No. Bad.
-//namespace BX.SJ
-//{
-//    internal sealed class 
+namespace BX.SJ
+{
+    // SJBuffer is the solution for having predetermined heap resource targets.
+    // It isn't great, but it should be better than packing everything to SJReader/SJWriter
 
-//    /// <summary>
-//    /// Value type that contains any heap buffer for SJReader/SJWriter to use.
-//    /// <br>This can have writable string buffers that can be managed 
-//    /// or rented, or can be read from a string.</br>
-//    /// <br>This isn't a read-only buffer, so it cannot be created 
-//    /// from a string without allocation.</br>
-//    /// </summary>
-//    public struct SJBuffer : IDisposable
-//    {
-//        private enum Type
-//        {
-//            None,        // Error type
-//            Linear,
-//            StringBuilder,
-//            Stream,      // Replicates Stream contents to memory and replicates any writes to
-//        }
-//        private readonly Type type;
-//        public readonly bool isRented;
-//        public int maxSize;
+    public sealed class SJBuffer : IDisposable
+    {
+        public enum Type
+        {
+            StringBuilder, CharArray, PooledCharArray,
+        }
+        public readonly Type type;
+        private int _length;
+        public int Length
+        {
+            get => type switch
+            {
+                Type.StringBuilder => sb.Length,
+                Type.CharArray => _length,
+                Type.PooledCharArray => _length,
+                _ => -1,
+            };
+            set
+            {
+                CheckDisposed();
 
-//        // Could be unioned. Too bad you either
-//        // have to have it casted as object.
-//        // Polymorphism slow? Just don't polymorphism >4head
-//        private char[] chars;
-//        private StringBuilder sb;
+                switch (type)
+                {
+                    default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                    // Truncation is allowed
+                    case Type.CharArray:
+                    case Type.PooledCharArray:
+                        if (value > Capacity) ResizeTo(value);
+                        _length = value;
+                        break;
+                    case Type.StringBuilder:
+                        sb.Length = value;
+                        break;
+                }
+            }
+        }
+        public int Capacity
+        {
+            get => type switch
+            {
+                Type.StringBuilder => sb.Capacity,
+                Type.CharArray => arrData.Length,
+                Type.PooledCharArray => arrData.Length,
+                _ => -1
+            };
+            set
+            {
+                CheckDisposed();
 
-//        public readonly bool DataSupported => type switch
-//        {
-//            Type.Linear => true,
-//            _ => false
-//        };
-//        public readonly Span<char> Data => type switch
-//        {
-//            Type.Linear => chars,
-//            _ => Span<char>.Empty
-//        };
-//        public readonly bool CanReadData => true;
-//        public readonly string ReadData()
-//        {
+                ResizeTo(value);
+            }
+        }
+        public int Version { get; private set; }
 
-//        }
+        private readonly int _maxCapacity;
+        public int MaxCapacity => type switch
+        {
+            Type.StringBuilder => sb.MaxCapacity,
+            _ => _maxCapacity
+        };
+        private char[] arrData;
 
-//        private void CheckValidType()
-//        {
+        private readonly bool pooledSbCache;
+        private bool invalidSbCache = true;
+        private StringBuilder sb;
 
-//        }
-//        private void EnsureRemainingFor(int count)
-//        {
-//            switch (type)
-//            {
-//                case Type.None:
-//                    throw new NotSupportedException("");
-//                case Type.Linear:
-//                case Type.Stream:
-//                    {
-//                        if (isRented)
-//                        {
+        private bool disposed;
+        public bool Sliceable => type switch
+        {
+            Type.StringBuilder => false,
+            Type.CharArray => true,
+            Type.PooledCharArray => true,
+            _ => false
+        };
 
-//                        }
+        // Generic RO data must be supported, even if copying.
+        // Note that modifications to cached data could make it null,
+        // so just don't modify a buffer that you can't 
+        // ---
+        // This also gets affected by whether to use rented sb cache buffer
+        public ReadOnlySpan<char> Data
+        {
+            get
+            {
+                CheckDisposed();
 
-//                        break;
-//                    }
-//                case Type.StringBuilder:
-//                    sb.EnsureCapacity(1);
-//                    break;
-//            }
-//        }
+                switch (type)
+                {
+                    default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                    case Type.StringBuilder:
+                        // arrData is cached StringBuilder data.
+                        if (invalidSbCache)
+                        {
+                            // Nullable behaves like NaN, rather than zero.
+                            if ((arrData?.Length ?? 0) < sb.Length) AllocateTo(ref arrData, sb.Length, pooledSbCache);
+                            sb.CopyTo(0, arrData, sb.Length);
+                            invalidSbCache = false;
+                        }
+                        if (arrData is null || arrData.Length <= 0) return ReadOnlySpan<char>.Empty;
+                        return arrData.AsSpan(0, sb.Length);
+                    case Type.CharArray: return arrData.AsSpan(0, _length);
+                    case Type.PooledCharArray: return arrData.AsSpan(0, _length);
+                }
+            }
+        }
 
-//        public void Flush()
-//        {
+        private void CheckDisposed()
+        {
+            if (disposed) throw new InvalidOperationException("Buffer has been disposed.");
+        }
 
-//        }
-//        public void Append(char c)
-//        {
-//            EnsureRemainingFor(1);
-//        }
-//        public static SJBuffer Rented()
-//        {
+        private SJBuffer(Type type, int capacity, int maxCapacity, bool pooledSbCache = false)
+        {
+            this.type = type;
+            _maxCapacity = maxCapacity;
 
-//        }
-//        public static SJBuffer Allocated()
-//        {
+            switch (type)
+            {
+                default: throw new ArgumentException($"Invalid buffer type : {type}", nameof(type));
+                case Type.StringBuilder:
+                    sb = MaxCapacity > 0 ?
+                        new StringBuilder(capacity: capacity, maxCapacity: maxCapacity) :
+                        new StringBuilder(capacity: capacity);
+                    this.pooledSbCache = pooledSbCache;
+                    break;
+                case Type.CharArray:
+                    arrData = new char[capacity];
+                    break;
+                case Type.PooledCharArray:
+                    arrData = ArrayPool<char>.Shared.Rent(capacity);
+                    break;
+            }
+        }
+        private SJBuffer(StringBuilder sb, bool pooledSbCache)
+        {
+            if (sb is null) throw new ArgumentNullException(nameof(sb));
 
-//        }
-//        public static SJBuffer From(char[] sb)
-//        {
+            type = Type.StringBuilder;
+            _maxCapacity = sb.MaxCapacity;
+            this.pooledSbCache = pooledSbCache;
+            this.sb = sb;
+        }
+        private SJBuffer(char[] data, int maxCapacity)
+        {
+            if (data is null) throw new ArgumentNullException(nameof(data));
 
-//        }
-//        public static SJBuffer From(StringBuilder sb)
-//        {
+            type = Type.CharArray;
+            arrData = data;
+            _maxCapacity = maxCapacity;
+        }
 
-//        }
-//        public static SJBuffer From(Stream s)
-//        {
-//            // Seekable stream is required
-//        }
+        public static SJBuffer Builder(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0, bool pooledSbCache = false) =>
+            new SJBuffer(Type.StringBuilder, capacity, maxCapacity, pooledSbCache);
+        public static SJBuffer Pooled(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0) =>
+            new SJBuffer(Type.PooledCharArray, capacity, maxCapacity);
+        public static SJBuffer Allocated(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0) =>
+            new SJBuffer(Type.CharArray, capacity, maxCapacity);
+        // These mutate the parameters according to SJBuffer methods.
+        public static SJBuffer FromBuilder(StringBuilder sb, bool pooledSbCache = false) => new SJBuffer(sb, pooledSbCache);
+        public static SJBuffer FromArray(char[] chars, int maxCapacity = 0) => new SJBuffer(chars, maxCapacity);
 
-//        public void Dispose()
-//        {
-//            throw new NotImplementedException();
-//        }
-//    }
+        public void TrimExcess(float percent = 0.9f)
+        {
+            // Surely, your "harmlessness" will stay, while I am the one that inflicts harm upon you, by just existing..
+            CheckDisposed();
+            percent = Math.Clamp(percent, 0f, 1f);
 
-//    /// <summary>
-//    /// Value type that contains any SJ related buffer.
-//    /// </summary>
-//    public struct SJReadOnlyBuffer
-//    {
-//        // This should be convertible to ReadOnlySpan<char>
-//        // Since SJBuffer can be implicitly SJReadOnlyBuffer, we must make the allocations a little lighter
-//        // Newer .NET would have allowed for much better things, but whatever..
-//        internal enum Type
-//        {
-//            None,
-//            CharArray,
-//            StringBuilder, // Converted to a 
-//            String,
-//            Stream,        // Contents are copied
-//        }
-//        private Type type;
-//        public readonly bool isRented;
+            // ↓ If you know math beyond primary grade skibidi level, please simplify
+            int excess = (int)((Capacity - Length) * percent);
+            ResizeTo(Capacity - excess);
 
+            // Also trim StringBuilder cache if it exists
+            // This generally happens post reset or when Length is changed.
+            switch (type)
+            {
+                case Type.StringBuilder:
+                    if (arrData != null && arrData.Length > 0)
+                    {
+                        int cacheCapacity = arrData.Length;
+                        int cacheExcess = (int)((cacheCapacity - Length) * percent);
+                        ResizeTo(ref arrData, cacheCapacity - cacheExcess, pooledSbCache);
+                    }
+                    break;
+            }
+        }
 
-//    }
-//}
+        private void AllocateTo(ref char[] buffer, int size, bool rented)
+        {
+            if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
+            if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
+
+            if (rented)
+            {
+                var prev = buffer;
+                try
+                {
+                    buffer = ArrayPool<char>.Shared.Rent(size);
+                }
+                finally
+                {
+                    if (prev != null) ArrayPool<char>.Shared.Return(prev);
+                }
+            }
+            else
+            {
+                buffer = new char[size];
+            }
+        }
+        private int ResizeTo(ref char[] buffer, int size, bool rented)
+        {
+            if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
+            if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
+
+            if (rented)
+            {
+                var prev = buffer;
+                try
+                {
+                    var @new = ArrayPool<char>.Shared.Rent(size);
+                    prev?.AsSpan(0, _length).CopyTo(@new);
+                    buffer = @new;
+                }
+                finally
+                {
+                    if (prev != null) ArrayPool<char>.Shared.Return(prev);
+                }
+            }
+            else
+            {
+                Array.Resize(ref buffer, size);
+            }
+
+            return size;
+        }
+
+        private int ResizeTo(int size)
+        {
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    // This is clamped by the StringBuilder
+                    sb.Capacity = size;
+                    return size;
+                case Type.CharArray:
+                    return ResizeTo(ref arrData, size, false);
+                case Type.PooledCharArray:
+                    return ResizeTo(ref arrData, size, true);
+            }
+        }
+        public int EnsureRemaining(int size)
+        {
+            CheckDisposed();
+
+            size += _length;
+            if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Exceeded maximum capacity", nameof(size));
+
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    sb.EnsureCapacity(size);
+                    break;
+                case Type.CharArray:
+                    if (Capacity < size)
+                    {
+                        size = Math.Max(Capacity * 2, size);
+                        if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
+                        ResizeTo(size);
+                    }
+                    break;
+                case Type.PooledCharArray:
+                    if (Capacity < size)
+                    {
+                        size = Math.Max(Capacity * 2, size);
+                        if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
+                        ResizeTo(size);
+                    }
+                    break;
+            }
+            return size;
+        }
+
+        public void Append(char data)
+        {
+            EnsureRemaining(1);
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    invalidSbCache = true;
+                    sb.Append(data);
+                    break;
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    arrData[_length++] = data;
+                    break;
+            }
+            unchecked { Version++; }
+        }
+        public void Append(ReadOnlySpan<char> data)
+        {
+            CheckDisposed();
+
+            int dl = data.Length;
+            EnsureRemaining(dl);
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    invalidSbCache = true;
+                    sb.Append(data);
+                    break;
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    data.CopyTo(arrData.AsSpan(_length));
+                    _length += dl;
+                    break;
+            }
+
+            unchecked { Version++; }
+        }
+        public Span<char> ReserveSlice(int size)
+        {
+            CheckDisposed();
+
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder: throw new NotSupportedException("Sliceability must be supported to allow buffer reserving");
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    int current = _length;
+                    _length += EnsureRemaining(size);
+                    unchecked { Version++; }
+                    return arrData.AsSpan(current);
+            }
+        }
+        public void Clear()
+        {
+            CheckDisposed();
+
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    sb.Clear();
+                    // Cache doesn't need clearing, it will be sliced by sb length.
+                    break;
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    _length = 0;
+                    break;
+            }
+
+            unchecked { Version++; }
+        }
+
+        // While a lossy conversion, the logic behind this is that it's similar to a heap ReadOnlySpan<char>
+        // (Yes, I could have used Memory for a heap resource within SJReader)
+        // (But for SJWriter + consistency, this buffer implementation is better)
+        // (Potentially, a Memory<char> backend could be done but whatever I'd doubt I will
+        //  read data from unmanaged resources, in general or if really needed, without marshalling to a shared SJBuffer)
+        public static implicit operator SJReadOnlyBuffer(SJBuffer b)
+        {
+            b.CheckDisposed();
+            return new SJReadOnlyBuffer(b);
+        }
+
+        private void Dispose(bool disposing)
+        {
+            if (!disposed)
+            {
+                if (disposing)
+                {
+                    switch (type)
+                    {
+                        default: break;
+                        case Type.PooledCharArray:
+                            if (arrData != null)
+                            {
+                                try
+                                {
+                                    ArrayPool<char>.Shared.Return(arrData);
+                                }
+                                finally
+                                {
+                                    arrData = null;
+                                }
+                            }
+                            break;
+                        case Type.StringBuilder: // Used as a cache
+                            if (pooledSbCache) goto case Type.PooledCharArray;
+                            break;
+                    }
+                }
+                sb = null;
+                arrData = null;
+
+                disposed = true;
+            }
+        }
+        public void Dispose()
+        {
+            // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
+            Dispose(disposing: true);
+            GC.SuppressFinalize(this);
+        }
+    }
+}

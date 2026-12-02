@@ -3,6 +3,8 @@ using BX.SJ.Collections;
 using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Xml.Linq;
+using static BX.SJ.SJReader;
 
 namespace BX.SJ
 {
@@ -36,8 +38,9 @@ namespace BX.SJ
     public enum SJTypeVariant : int // ! May change in future versions.
     {
         // TODO :
-        // * (3.1.x) More variant infers
+        // * More variant infers
         //   * More numbers
+        //   * Empty (Could also work for object, but that must be yielded to "IterateObject"/"IterateArray")
         None,
 
         // Values
@@ -267,10 +270,10 @@ namespace BX.SJ
             set => _stateStack.maxSize = value;
         }
         /// <summary>
-        /// Maximum string literal length. Applies to all string literals and type literals.
+        /// Maximum string literal, type and number length. Applies to all string literals and type literals.
         /// <br>Set to 0 &gt;= to set as infinite.</br>
         /// </summary>
-        public int maxStringLength = 0;
+        public int maxDataLength = 0;
         /// <summary>
         /// Maximum entry count within an object or array.
         /// <br>Set to 0 &gt;= to set as infinite.</br>
@@ -330,29 +333,40 @@ namespace BX.SJ
             }
         }
 
-        private char[] chars;
-        private string strChars;
+        private SJReadOnlyBuffer _buffer;
+        private int _bufferVersion;
         // Memory<char> is essentially memory with borrowing / ownership / lifetime
         // There isn't much need to do this, as the memory region given to the
         // reader may be disposed and that can cause a problem..
-        // (Sort of the same deal for pooled chars)
-        public SJReader SetData(char[] chars)
+        // (Sort of the same deal for pooled chars. So perhaps do the buffer management
+        // here and only support types that can be implicitly converted)
+        public SJReader SetData(SJReadOnlyBuffer buffer)
         {
-            if (ReferenceEquals(this.chars, chars)) return this;
+            if (ReferenceEquals(this._buffer, buffer)) return this;
 
-            this.chars = chars;
-            strChars = null;
+            _buffer = buffer;
+            _bufferVersion = buffer?.Version ?? 0;
             Reset();
             return this;
         }
-        public SJReader SetData(string chars)
+        private bool GetBuffer(out ReadOnlySpan<char> r, bool setError = true)
         {
-            if (ReferenceEquals(chars, strChars)) return this;
+            if (_buffer != null)
+            {
+                // Check if dirty
+                if (_bufferVersion != _buffer.Version)
+                {
+                    Reset();
+                    _bufferVersion = _buffer.Version;
+                }
 
-            this.chars = null;
-            strChars = chars;
-            Reset();
-            return this;
+                r = _buffer.Data;
+                return true;
+            }
+
+            r = ReadOnlySpan<char>.Empty;
+            if (setError) Error = "Cannot read from no loaded data. Load data or explicitly pass data when it's to be read.";
+            return false;
         }
 
         // - state
@@ -483,14 +497,20 @@ namespace BX.SJ
             }
             return SJConstants.Literal.None;
         }
-        private int ValidateStringLiteral(ReadOnlySpan<char> data)
+        private int GetStringLiteralRange(ReadOnlySpan<char> data)
         {
             if (data.At(S.current) != '"') return WithError(-1, "Called ValidateStringLiteral without reaching '\"'");
             // Disallowed chars are any control chars (specifically newlines) and '"'.
             bool escaped = false;
 
+            int l = 0;
             while (true)
             {
+                if (maxDataLength <= 0 || ++l > maxDataLength)
+                {
+                    return WithError(-1, "Exceeded data length limit per entry.");
+                }
+
                 if (++S.current >= data.Length)
                 {
                     return WithError(-1, "Unclosed type literal string");
@@ -520,6 +540,58 @@ namespace BX.SJ
             }
 
         _Return:
+            return S.current;
+        }
+        private int GetNumberRange(ReadOnlySpan<char> data, out SJTypeVariant variant)
+        {
+            char ch = data.At(S.current);
+            variant = SJTypeVariant.None;
+            if (ch != '-' && !char.IsDigit(ch)) return WithError(-1, "A");
+
+            bool first = true;
+            for (; S.current < data.Length; ch = data.AtUpper(S.current++), first = false)
+            {
+                if (!IsNumberContinuation(ch, out var foundOn))
+                {
+                    break;
+                }
+
+                // Not super accurate, but will do.
+                // Theoretically we can check number literal validity this way,
+                // but whatever that's many more state to the larpmata.
+                // The hex and scientific notation can be confused, so this is checked.
+                switch (variant)
+                {
+                    case SJTypeVariant.None:
+                        switch (foundOn)
+                        {
+                            case SJTypeVariant.HexNumber:
+                                variant = SJTypeVariant.HexNumber;
+                                break;
+                            case SJTypeVariant.ScientificNumber:
+                                if (first) goto case SJTypeVariant.HexNumber; // E
+                                variant = SJTypeVariant.ScientificNumber;     // [0-9]+E
+                                break;
+
+                            default:
+                                variant = foundOn;
+                                break;
+                        }
+                        break;
+                    // If we are on a sci number, but we get hex data, it could be a number like E00F..
+                    // Just having 1EEEEEEEEEE will make it a scientific number, in reality it's a hex number
+                    // So repeated 'E' is not considered scientific notation.
+                    case SJTypeVariant.ScientificNumber:
+                        switch (foundOn)
+                        {
+                            case SJTypeVariant.ScientificNumber:
+                            case SJTypeVariant.HexNumber:
+                                variant = SJTypeVariant.HexNumber;
+                                break;
+                        }
+                        break;
+                }
+            }
             return S.current;
         }
         private (int start, int end) GetCommentRange(ReadOnlySpan<char> data, out SJTypeVariant variant)
@@ -643,7 +715,7 @@ namespace BX.SJ
             {
                 start = S.current + 1;
                 variant = SJTypeVariant.TypeString;
-                end = ValidateStringLiteral(data);
+                end = GetStringLiteralRange(data);
                 if (end < 0) return (-1, -1);     // An error was already set
 
                 S.current++;
@@ -755,9 +827,8 @@ namespace BX.SJ
 
         public Value Read()
         {
-            if (chars != null) Read(chars);
-            if (strChars != null) Read(strChars);
-            return WithError(Value.Error(), "Cannot read from no loaded data. Load data or explicitly pass data when it's to be read.");
+            if (!GetBuffer(out var chars)) return Value.Error();
+            return Read(chars);
         }
         /// <summary>
         /// Top level reader for a single non-recursive lexable generic value.
@@ -945,7 +1016,9 @@ namespace BX.SJ
                         S.expect |= Expect.Key;
                         break;
 
-                    default: S.expect = Expect.NotType; break; // end
+                    default:
+                        S.expect = Expect.NotType; // end
+                        break;
                 }
             }
             // Validate: Commas
@@ -977,52 +1050,7 @@ namespace BX.SJ
             {
                 // Finite automata? What "for"! heh
                 result.i.type = SJType.Number;
-                do
-                {
-                    ch = (char)Data.Peek();
-                    if (!IsNumberContinuation(ch, out var foundOn))
-                    {
-                        break;
-                    }
-
-                    // Not super accurate, but will do.
-                    // Theoretically we can check number literal validity this way,
-                    // but whatever that's many more state to the larpmata.
-                    // The hex and scientific notation can be confused, so this is checked.
-                    switch (result.i.variant)
-                    {
-                        case SJTypeVariant.None:
-                            switch (foundOn)
-                            {
-                                case SJTypeVariant.HexNumber:
-                                    result.i.variant = SJTypeVariant.HexNumber;
-                                    break;
-                                case SJTypeVariant.ScientificNumber:
-                                    if (result.i.start == Data.Index) goto case SJTypeVariant.HexNumber;
-                                    result.i.variant = SJTypeVariant.ScientificNumber;
-                                    break;
-
-                                default:
-                                    result.i.variant = foundOn;
-                                    break;
-                            }
-                            break;
-                        // If we are on a sci number, but we get hex data, it could be a number like E00F..
-                        // Just having 1EEEEEEEEEE will make it a scientific number, in reality it's a hex number
-                        // So repeated 'E' is not considered scientific notation.
-                        case SJTypeVariant.ScientificNumber:
-                            switch (foundOn)
-                            {
-                                case SJTypeVariant.ScientificNumber:
-                                case SJTypeVariant.HexNumber:
-                                    result.i.variant = SJTypeVariant.HexNumber;
-                                    break;
-                            }
-                            break;
-                    }
-                }
-                while (Data.MoveNext());
-                result.i.end = S.current;
+                result.i.end = GetNumberRange(data, out result.i.variant);
 
                 if (!UpdateState(ref result))
                 {
@@ -1034,7 +1062,7 @@ namespace BX.SJ
             {
                 result.i.type = SJType.String;
                 result.i.start = S.current + 1; // Skip '"'
-                result.i.end = ValidateStringLiteral(data);
+                result.i.end = GetStringLiteralRange(data);
                 if (result.i.end < 0) goto _Top;
 
                 if (!UpdateState(ref result))
@@ -1074,21 +1102,29 @@ namespace BX.SJ
             S.readValueCount++;
             return result;
         }
+
         // [!] Do not assign any state value on any below method as it's being inferred on Read() and other state management methods.
         /// <summary>
         /// Moves <see cref="State.Depth"/> and <see cref="State.S.current"/> until a depth.
         /// </summary>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public void DiscardUntil(int depth)
+        public void DiscardUntil(ReadOnlySpan<char> data, int depth)
         {
             ref var s = ref S;
             var value = Value.Null();
             while (!s.ended && s.Depth != depth && value.i.type != SJType.Error)
             {
-                value = Read();
+                value = Read(data);
             }
         }
+        /// <inheritdoc cref="DiscardUntil(ReadOnlySpan{char}, int)"/>
+        public void DiscardUntil(int depth)
+        {
+            if (!GetBuffer(out var chars)) return;
+            DiscardUntil(chars, depth);
+        }
+
         /// <summary>
         /// Iterate <see cref="SJType.Array"/> typed <paramref name="value"/> with entry type info.
         /// </summary>
@@ -1096,16 +1132,16 @@ namespace BX.SJ
         /// <returns>Whether if more data is available to read from <paramref name="value"/>.</returns>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public bool IterateArrayEntries(Value value, out Value result)
+        public bool IterateArrayEntries(ReadOnlySpan<char> data, Value value, out Value result)
         {
             if (value.i.type != SJType.Array)
             {
-                result = Value.Error(this);
+                result = Value.Error();
                 return false;
             }
 
-            DiscardUntil(value.i.depth);
-            result = Read();
+            DiscardUntil(data, value.i.depth);
+            result = Read(data);
 
             if (result.i.type == SJType.Comment)
             {
@@ -1116,7 +1152,7 @@ namespace BX.SJ
             {
                 case SJType.Error:
                 case SJType.End:
-                    result = Value.Error(this);
+                    result = Value.Error();
                     return false;
 
                 default:
@@ -1133,9 +1169,9 @@ namespace BX.SJ
         /// <returns>Whether if more data is available to read from <paramref name="value"/>.</returns>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public bool IterateArray(Value value, out Value result)
+        public bool IterateArray(ReadOnlySpan<char> data, Value value, out Value result)
         {
-            while (IterateArrayEntries(value, out var v))
+            while (IterateArrayEntries(data, value, out var v))
             {
                 switch (v.i.type)
                 {
@@ -1148,7 +1184,7 @@ namespace BX.SJ
                 }
             }
 
-            result = Value.Error(this);
+            result = Value.Error();
             return false;
         }
         /// <summary>
@@ -1157,22 +1193,22 @@ namespace BX.SJ
         /// <returns>Whether if more data is available to read from <paramref name="value"/>.</returns>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public bool IterateObjectEntries(Value value, out Value result)
+        public bool IterateObjectEntries(ReadOnlySpan<char> data, Value value, out Value result)
         {
             if (value.i.type != SJType.Object)
             {
-                result = Value.Error(this);
+                result = Value.Error();
                 return false;
             }
 
-            DiscardUntil(value.i.depth);
-            result = Read();
+            DiscardUntil(data, value.i.depth);
+            result = Read(data);
 
             switch (result.i.type)
             {
                 case SJType.Error:
                 case SJType.End:
-                    result = Value.Error(this);
+                    result = Value.Error();
                     return false;
 
                 default:
@@ -1194,10 +1230,10 @@ namespace BX.SJ
         /// <returns>Whether if more data is available to read from <paramref name="object"/>.</returns>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public bool IterateObject(Value @object, out Value key, out Value value)
+        public bool IterateObject(ReadOnlySpan<char> data, Value @object, out Value key, out Value value)
         {
             bool gotKey = false; key = default;
-            while (IterateObjectEntries(@object, out Value result))
+            while (IterateObjectEntries(data, @object, out Value result))
             {
                 if (HasError) goto _Fail;
 
@@ -1218,7 +1254,7 @@ namespace BX.SJ
                         continue;
 
                     default:
-                        if (!gotKey) key = S.lastKey;
+                        if (!gotKey) key = S.lastKey.ToValue(data);
                         value = result;
                         return true;
                 }
@@ -1226,7 +1262,7 @@ namespace BX.SJ
 
         _Fail:
             // did not find next Value, or IterateObject returned error.
-            key = value = Value.Error(this);
+            key = value = Value.Error();
             return false;
         }
         /// <summary>
@@ -1247,7 +1283,7 @@ namespace BX.SJ
         /// </returns>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public bool PeekEntryCount(Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
+        public bool PeekEntryCount(ReadOnlySpan<char> data, Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
         {
             CheckDisposed();
 
@@ -1267,9 +1303,9 @@ namespace BX.SJ
             bool result = true;
             try
             {
-                DiscardUntil(v.i.depth);
-                Value innerValue = Read();
-                for (; innerValue.i.type != SJType.End; DiscardUntil(v.i.depth), innerValue = Read())
+                DiscardUntil(data, v.i.depth);
+                Value innerValue = Read(data);
+                for (; innerValue.i.type != SJType.End; DiscardUntil(v.i.depth), innerValue = Read(data))
                 {
                     switch (innerValue.i.type)
                     {
@@ -1305,6 +1341,57 @@ namespace BX.SJ
             return result;
         }
 
+        /// <inheritdoc cref="IterateArrayEntries(ReadOnlySpan{char}, Value, out Value)"/>
+        public bool IterateArrayEntries(Value value, out Value result)
+        {
+            if (!GetBuffer(out var b))
+            {
+                result = default;
+                return false;
+            }
+            return IterateArrayEntries(b, value, out result);
+        }
+        /// <inheritdoc cref="IterateArray(ReadOnlySpan{char}, Value, out Value)"/>
+        public bool IterateArray(Value value, out Value result)
+        {
+            if (!GetBuffer(out var b))
+            {
+                result = default;
+                return false;
+            }
+            return IterateArrayEntries(b, value, out result);
+        }
+        /// <inheritdoc cref="IterateObjectEntries(ReadOnlySpan{char}, Value, out Value)"/>
+        public bool IterateObjectEntries(Value value, out Value result)
+        {
+            if (!GetBuffer(out var b))
+            {
+                result = default;
+                return false;
+            }
+            return IterateObjectEntries(b, value, out result);
+        }
+        /// <inheritdoc cref="IterateObject(ReadOnlySpan{char}, Value, out Value, out Value)"/>
+        public bool IterateObject(Value @object, out Value key, out Value value)
+        {
+            if (!GetBuffer(out var b))
+            {
+                key = value = default;
+                return false;
+            }
+            return IterateObject(b, @object, out key, out value);
+        }
+        /// <inheritdoc cref="PeekEntryCount(ReadOnlySpan{char}, Value, out int, out int, int, bool)"/>
+        public bool PeekEntryCount(Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
+        {
+            if (!GetBuffer(out var b))
+            {
+                values = other = default;
+                return false;
+            }
+            return PeekEntryCount(b, v, out values, out other, expectCount, popStateEvenIfError);
+        }
+
         public static explicit operator bool(SJReader r) => !r.HasError;
 
         private SJValueStack<State> _stateStack = SJValueStack<State>.CreateWithMaxSize(SJConstants.MaxDepth);
@@ -1323,26 +1410,12 @@ namespace BX.SJ
         {
             CheckDisposed();
 
-            if (_StData == null)
-            {
-                Error = "Data source does not support stacking, it must implement stackability interface.";
-                return -1;
-            }
-
-            // Currently, the state stack will reset and a clean state will be pushed instead.
-            // Although the CheckVersion would be only reached in cases where the data within the data interface is modified.
-            // Immutability would be "great", but then there is the problem of being able to
-            // reuse the data, which is what I want rather than to allocate objects every read.
-
             var handle = _stateStack.Push(false);
             if (handle.IsStub) return -1;
 
             int pos = _stateStack.Count - 1;
             ref var next = ref handle.Value;
             S.CopyTo(ref next); // Copy the data to the entry in stateStack
-
-            // Other values
-            _StData.PushState();
             return pos;
         }
         /// <summary>
@@ -1359,18 +1432,10 @@ namespace BX.SJ
         {
             CheckDisposed();
 
-            if (_StData == null)
-            {
-                Error = "Data source does not support stacking, it must implement stackability interface.";
-                return -1;
-            }
-
-
             if (_stateStack.Count <= 0) return -1;
             _stateStack.PopValue().CopyTo(ref S);
 
             int pos = _stateStack.Count;
-            _StData.PopState();
             return pos;
         }
         /// <summary>
@@ -1392,8 +1457,6 @@ namespace BX.SJ
         {
             CheckDisposed();
             S.Reset();
-            Data.Reset();
-            LastDataVersion = Data.Version;
             _stateStack.Clear();
         }
 
@@ -1416,11 +1479,6 @@ namespace BX.SJ
                 disposedValue = true;
             }
         }
-        // ~SJReader()
-        // {
-        //     // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
-        //     Dispose(disposing: false);
-        // }
         public void Dispose()
         {
             // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method

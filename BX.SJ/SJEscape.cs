@@ -1,4 +1,5 @@
-﻿using System;
+﻿#pragma warning disable IDE0057 // Use range operator
+using System;
 using System.Diagnostics;
 using System.Text;
 
@@ -26,6 +27,9 @@ namespace BX.SJ
         private static readonly EscapeTableAction[] escapeTable;
         static SJEscape()
         {
+            // Could do something like SoA by containing both table entries in a explicitly layouted + sized struct
+            // But is fine. This works. Should profile before optimize.
+
             // Hex2IntTable
             const byte AsciiTableMax = sbyte.MaxValue + 1;
             hex2IntTable = new byte[AsciiTableMax];
@@ -48,8 +52,6 @@ namespace BX.SJ
             escapeTable[(byte)'\t'] = (EscapeTableAction)'t';
 
             // For now, Unescape doesn't seem to need table outside of the hex2int
-            // Batch processing multiple chars (like 4) at once from a ROSpan<char> could be faster,
-            // but it would make this code less comprehensible.
         }
 
         private static void To4DigitHex(char c, int index, ref Span<char> chars)
@@ -332,3 +334,4 @@ namespace BX.SJ
         }
     }
 }
+#pragma warning restore IDE0057 // Use range operator

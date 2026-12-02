@@ -293,7 +293,7 @@ namespace BX.SJ
         // To avoid using ArrayPool, which is maybe slower in case of small heap buffers.
         // Though resizing will allocate garbage and I will add a fallback.
         private const int LikelyMaxIntFormatSize = 66; // prefix + binary
-        private char[] _formatBuffer = new char[LikelyMaxIntFormatSize];
+        private char[] _formatBuffer;
         /// <summary>
         /// Returns the <see cref="_formatBuffer"/> as <paramref name="chars"/>.
         /// If <see cref="maxFormatBufferSize"/> is exceeded, returns from <see cref="ArrayPool{T}.Shared"/>.
@@ -310,7 +310,7 @@ namespace BX.SJ
                 return true;
             }
             // Previous data on the _formatBuffer is irrelevant.
-            if (size > _formatBuffer.Length)
+            if (size > _formatBuffer?.Length)
             {
                 _formatBuffer = new char[size];
             }
