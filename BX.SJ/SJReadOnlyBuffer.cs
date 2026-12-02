@@ -10,7 +10,10 @@ namespace BX.SJ
             // I'd like to contain more (chunked, etc.), but contiguous array is wanted for ROSpan
             // Iterating those through a generic interface is slow. Which is my main problem.
             // Whatever, just load it into memory.
-            String, CharArray, OtherBuffer
+            String,
+            CharArray,
+            CopiedCharArray,
+            OtherBuffer
         }
 
         public readonly Type type;
@@ -18,7 +21,8 @@ namespace BX.SJ
         private readonly string data;
         // Unless a safe hashing algorithm is used, using mutable resources
         // are slightly dangerous, if your application processes data
-        // that can be mutated as if it's being processed. This would also be slow.
+        // that can be mutated as if it's being processed. This would also be slow
+        // to check as the frequency of Version checking is quite high while borrowing the buffer.
         private readonly char[] arrData;
 
         public int Version
@@ -49,6 +53,7 @@ namespace BX.SJ
         {
             Type.String => data?.Length ?? 0,
             Type.CharArray => arrData?.Length ?? 0,
+            Type.CopiedCharArray => arrData?.Length ?? 0,
             Type.OtherBuffer => _parent.Length,
             _ => -1
         };
@@ -56,6 +61,7 @@ namespace BX.SJ
         {
             Type.String => data,
             Type.CharArray => arrData,
+            Type.CopiedCharArray => arrData,
             Type.OtherBuffer => _parent.Data,
             _ => ReadOnlySpan<char>.Empty
         };
@@ -70,10 +76,27 @@ namespace BX.SJ
             type = Type.String;
             this.data = data;
         }
-        public SJReadOnlyBuffer(char[] data)
+        // whatever, this ctor is now private and requires copy or not copy (but assume is moved)
+        public SJReadOnlyBuffer(char[] data, bool copy = true)
         {
-            type = Type.CharArray;
-            arrData = data;
+            // r*st would have solved this with either by requiring move, copy or immutable ref
+            // c#? everything ref and mutable wow
+            if (copy)
+            {
+                type = Type.CopiedCharArray;
+                arrData = new char[data.Length];
+                MemoryExtensions.CopyTo(data, (Span<char>)arrData);
+            }
+            else
+            {
+                type = Type.CharArray;
+                arrData = data;
+            }
         }
+
+        public static implicit operator SJReadOnlyBuffer(string s) => new SJReadOnlyBuffer(s);
+        // Use the SJBuffer based operator instead
+        // static implicit operator SJReadOnlyBuffer(SJBuffer s) => new SJReadOnlyBuffer(s);
+        public static explicit operator SJReadOnlyBuffer(char[] c) => new SJReadOnlyBuffer(c, true);
     }
 }

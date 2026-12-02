@@ -22,7 +22,7 @@ namespace BX.SJ
         /// </summary>
         public class WriteException : Exception
         {
-            public WriteException(SJWriter writer) : base($"{writer.Error} | at char={writer.Data.Count}")
+            public WriteException(SJWriter writer) : base($"{writer.Error} | at char={writer.S.length}")
             { }
             public WriteException(string message, int count) : base($"{message} | at char={count}")
             { }
@@ -32,13 +32,13 @@ namespace BX.SJ
         [Flags]
         public enum Expect
         {
-            // This state isn't quite "stacked" and can work under assumptions
-            // (because it's controlled if interacted in the intended way),
-            // so we can preserve the negative type literal check here.
             None, Key = 1 << 0, Value = 1 << 1, Comma = 1 << 2, NotType = 1 << 3
         }
         [Flags]
-        public enum FormatExpect { None, Newline = 1 << 0, Indent = 1 << 1, NewlineIndent = Newline | Indent }
+        public enum FormatExpect
+        {
+            None, Newline = 1 << 0, Indent = 1 << 1, NewlineIndent = Newline | Indent
+        }
 
         /// <summary>
         /// Utility enumeration used to define the target <c>WriteLiteral-</c> method on formatted writers (with numbers)
@@ -93,6 +93,7 @@ namespace BX.SJ
 
             [EditorBrowsable(EditorBrowsableState.Never)]
             public string _error;
+            public int length;
             public int depth
             {
                 readonly get => stack.Count;
@@ -139,6 +140,7 @@ namespace BX.SJ
                 expect = Expect.None;
                 fmtExpect = FormatExpect.None;
                 ended = false;
+                length = 0;
                 _error = null;
                 WrittenComment = WrittenCustomKey = WrittenCustomValue = WrittenType = WrittenTrailingComma = false;
             }
@@ -149,15 +151,17 @@ namespace BX.SJ
             }
         }
 
-        public readonly struct ObjectScope : IDisposable
+        public readonly ref struct ObjectScope
         {
+            private readonly SpanWriter sw;
             private readonly SJWriter writer;
             private readonly bool success;
 
-            public ObjectScope(SJWriter writer)
+            internal ObjectScope(SJWriter writer, SpanWriter sw)
             {
                 this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
-                writer.BeginObject();
+                this.sw = sw;
+                writer.BeginObject(sw);
                 success = !writer.HasError;
             }
 
@@ -165,19 +169,21 @@ namespace BX.SJ
             {
                 if (success)
                 {
-                    writer.EndObject();
+                    writer.EndObject(sw);
                 }
             }
         }
-        public readonly struct ArrayScope : IDisposable
+        public readonly ref struct ArrayScope
         {
+            private readonly SpanWriter sw;
             private readonly SJWriter writer;
             private readonly bool success;
 
-            public ArrayScope(SJWriter writer)
+            internal ArrayScope(SJWriter writer, SpanWriter sw)
             {
                 this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
-                writer.BeginArray();
+                this.sw = sw;
+                writer.BeginArray(sw);
                 success = !writer.HasError;
             }
 
@@ -185,7 +191,7 @@ namespace BX.SJ
             {
                 if (success)
                 {
-                    writer.EndArray();
+                    writer.EndArray(sw);
                 }
             }
         }
@@ -256,6 +262,64 @@ namespace BX.SJ
             }
         }
 
+        private SJBuffer _buffer;
+        public SJWriter SetData(SJBuffer buffer)
+        {
+            if (ReferenceEquals(_buffer, buffer)) return this;
+
+            _buffer = buffer;
+            Reset();
+            return this;
+        }
+        private bool Append(char c, SpanWriter w)
+        {
+            if (!w.IsEmpty)
+            {
+                if (!w.TryAppend(c))
+                {
+                    Error = "Failed to write into the given span. Ensure that it has enough capacity.";
+                    return false;
+                }
+                S.length++;
+                return true;
+            }
+            else if (_buffer != null)
+            {
+                _buffer.Append(c);
+                S.length++;
+                return true;
+            }
+            else
+            {
+                Error = "No target buffer or span provided to the Writer.";
+                return false;
+            }
+        }
+        private bool Append(ReadOnlySpan<char> c, SpanWriter w)
+        {
+            if (!w.IsEmpty)
+            {
+                if (!w.TryAppend(c))
+                {
+                    Error = "Failed to write into the given span. Ensure that it has enough capacity.";
+                    return false;
+                }
+                S.length += c.Length;
+                return true;
+            }
+            else if (_buffer != null)
+            {
+                _buffer.Append(c);
+                S.length += c.Length;
+                return true;
+            }
+            else
+            {
+                Error = "No target buffer or span provided to the Writer.";
+                return false;
+            }
+        }
+
         // state
         private bool disposedValue = false;
         private State _S;
@@ -310,7 +374,7 @@ namespace BX.SJ
                 return true;
             }
             // Previous data on the _formatBuffer is irrelevant.
-            if (size > _formatBuffer?.Length)
+            if (size > (_formatBuffer?.Length ?? 0))
             {
                 _formatBuffer = new char[size];
             }
@@ -364,14 +428,9 @@ namespace BX.SJ
             Error = error;
             return Self();
         }
-        public void CheckVersion()
-        {
-            if (Data != null && Data.Version != LastDataVersion) Reset();
-        }
 
         // The base writers
-        private static readonly Action<SJWriter, char> selfAppend = (writer, c) => writer.Data.Write(c);
-        private void WriteIndent(int depth)
+        private void WriteIndent(int depth, SpanWriter w)
         {
             if (depth <= 0 || indentSize <= 0)
             {
@@ -388,7 +447,7 @@ namespace BX.SJ
                     indent.Fill(' ');
                     for (int i = 0; i < depth; i++)
                     {
-                        Data.Write(indent);
+                        Append(indent, w);
                     }
                 }
                 finally
@@ -402,32 +461,46 @@ namespace BX.SJ
                 indent.Fill(' ');
                 for (int i = 0; i < depth; i++)
                 {
-                    Data.Write(indent);
+                    Append(indent, w);
                 }
             }
         }
-        private void AppendEscaped(ReadOnlySpan<char> data, bool asciiOnly)
+        private void AppendEscaped(ReadOnlySpan<char> data, bool asciiOnly, SpanWriter w)
         {
-            SJEscape.Escape(this, selfAppend, data, asciiOnly);
+            // Faster to use the static overload.
+            // If there exists a SpanWriter, that must be pinned and be written into which is unsafe.
+            // Or y'know, SJEscape with SpanWriter. Sure. More copy+paste.
+            if (!w.IsEmpty)
+            {
+                throw new NotImplementedException();
+                // SJEscape.Escape(w, (w, c) => w.Append(c), data, asciiOnly);
+            }
+            else
+            {
+                SJEscape.Escape(this, AppendToBuffer, data, asciiOnly);
+            }
+
+            static void AppendToBuffer(SJWriter sw, ReadOnlySpan<char> c) =>
+                sw.Append(c, default);
         }
-        private void PrepareFormat()
+        private void PrepareFormat(in SpanWriter w)
         {
             ref var s = ref S;
             if (s.fmtExpect == FormatExpect.None) return;
             if (indentSize <= 0)
             {
                 // On zero depth, newlines are allowed again for "single line comment" related reasons.
-                if (S.depth <= 0 && (s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Data.Write('\n'); }
+                if (S.depth <= 0 && (s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n'); }
                 s.fmtExpect = FormatExpect.None;
                 return;
             }
 
-            if ((s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Data.Write('\n'); }
-            if ((s.fmtExpect & FormatExpect.Indent) == FormatExpect.Indent) { WriteIndent(S.depth); }
+            if ((s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n', w); }
+            if ((s.fmtExpect & FormatExpect.Indent) == FormatExpect.Indent) { WriteIndent(S.depth, w); }
 
             s.fmtExpect = FormatExpect.None;
         }
-        private void PrepareValue()
+        private void PrepareValue(in SpanWriter w)
         {
             ref var s = ref S;
             if (s.ended)
@@ -441,7 +514,7 @@ namespace BX.SJ
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma && top.index > 0)
                 {
-                    Data.Write(',');
+                    Append(',', w);
                     s.expect &= ~Expect.Comma;
                 }
 
@@ -453,46 +526,46 @@ namespace BX.SJ
             }
 
             // Do this regardless of depth now
-            PrepareFormat();
+            PrepareFormat(w);
         }
-        private void PrepareCommentValue(bool expectValue)
+        private void PrepareCommentValue(bool expectValue, in SpanWriter w)
         {
             ref var s = ref S;
             if (expectValue && s.depth > 0)
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma)
                 {
-                    Data.Write(',');
+                    Append(',', w);
 
                     s.expect &= ~Expect.Comma;
                 }
             }
 
-            PrepareFormat();
+            PrepareFormat(w);
         }
-        private void PrepareType()
+        private void PrepareType(in SpanWriter w)
         {
             ref var s = ref S;
             if (s.depth > 0)
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma)
                 {
-                    Data.Write(',');
+                    Append(',', w);
 
                     s.expect &= ~Expect.Comma;
                 }
             }
 
             // Needed regardless as format is "postfix" to the previous value.
-            PrepareFormat();
+            PrepareFormat(w);
         }
-        private void PrepareEndValue(int prevIndex)
+        private void PrepareEndValue(int prevIndex, SpanWriter w)
         {
             ref var s = ref S;
             if (indentSize > 0 && prevIndex > 0)
             {
-                Data.Write('\n');
-                WriteIndent(s.depth);
+                Append('\n', w);
+                WriteIndent(s.depth, w);
                 s.fmtExpect = FormatExpect.None;
             }
         }
@@ -511,7 +584,7 @@ namespace BX.SJ
                 'b' => "0b",
                 'o' => "0o", // Octal format for integers does not exist yet, but it may in future.
                 'c' => "0c", // To be able to parse currency with the current constraints of SJ, this is needed.
-                             // It is suggested to use string for this case instead, but this will be implicitly handled.
+                             // It is suggested to use string for this case instead, but this will be implicitly handled for now..
                 _ => ReadOnlySpan<char>.Empty,
             };
         }
@@ -672,14 +745,18 @@ namespace BX.SJ
             }
         }
 
-        public SJWriter BeginObject()
+        // ?? :
+        // * Require SpanWriter explicitly to track the current?
+        // * Skip to current count by default
+        public SJWriter BeginObject(Span<char> target)
         {
             ref var s = ref S;
             if (!CheckWritableState()) return Self();
             if ((s.expect & Expect.Key) == Expect.Key) return Self("Expected writing object key");
 
-            PrepareValue();
-            Data.Write('{');
+            var w = new SpanWriter(target);
+            PrepareValue(w);
+            Append('{', w);
 
             s.stack.Push(SJType.Object);
 
@@ -688,7 +765,11 @@ namespace BX.SJ
 
             return Self();
         }
-        public SJWriter EndObject()
+        public SJWriter BeginObject()
+        {
+            return BeginObject(default);
+        }
+        public SJWriter EndObject(Span<char> target)
         {
             ref var s = ref S;
             if (!CheckWritableState())                         /**/ return Self();
@@ -732,7 +813,7 @@ namespace BX.SJ
             PrepareEndValue(prevIndex);
             s.fmtExpect = FormatExpect.NewlineIndent;
 
-            Data.Write('}');
+            Append('}');
 
             return Self();
         }
@@ -743,7 +824,7 @@ namespace BX.SJ
             if ((s.expect & Expect.Key) == Expect.Key) return Self("Expected writing object key");
 
             PrepareValue();
-            Data.Write('[');
+            Append('[');
 
             s.expect = Expect.None;
             s.fmtExpect = FormatExpect.NewlineIndent;
@@ -794,7 +875,7 @@ namespace BX.SJ
             PrepareEndValue(prevIndex);
             s.fmtExpect = FormatExpect.NewlineIndent;
 
-            Data.Write(']');
+            Append(']');
 
             return Self();
         }
@@ -820,15 +901,15 @@ namespace BX.SJ
             }
 
             PrepareValue();
-            if (stringify) /**/ { Data.Write('"'); }
+            if (stringify) /**/ { Append('"'); }
             if (stringify) /**/ { AppendEscaped(value, asciiOnly); }
-            else           /**/ { Data.Write(value); }
-            if (stringify) /**/ { Data.Write('"'); }
-            Data.Write(':');
+            else           /**/ { Append(value); }
+            if (stringify) /**/ { Append('"'); }
+            Append(':');
 
             if (indentSize > 0)
             {
-                Data.Write(' ');
+                Append(' ');
 
             }
 
@@ -915,13 +996,13 @@ namespace BX.SJ
             PrepareValue();
             if (stringify)
             {
-                Data.Write('"');
+                Append('"');
                 AppendEscaped(data, asciiOnly);
-                Data.Write('"');
+                Append('"');
             }
             else
             {
-                Data.Write(data);
+                Append(data);
             }
 
             if (s.depth <= 0)
@@ -1006,12 +1087,12 @@ namespace BX.SJ
 
             s.MarkWrittenType();
             PrepareType();
-            Data.Write('(');
+            Append('(');
             if (stringify)
             {
-                Data.Write('"');
+                Append('"');
                 AppendEscaped(type, asciiOnly);
-                Data.Write('"');
+                Append('"');
             }
             else
             {
@@ -1021,9 +1102,9 @@ namespace BX.SJ
                     return Self($"Invalid type literal 'char={invalid}', use stringify if invalid type charaters are needed.");
                 }
 
-                Data.Write(type);
+                Append(type);
             }
-            Data.Write(')');
+            Append(')');
             s.expect |= Expect.NotType;
 
             return Self();
@@ -1069,12 +1150,12 @@ namespace BX.SJ
             s.MarkWrittenComment();
             PrepareCommentValue(hasNextValue);
 
-            Data.Write("/*");
+            Append("/*");
             for (int i = -1; i <= data.Length; i++)
             {
                 if (i < 0 || i >= data.Length)
                 {
-                    if (pad != 0 && pad != '\r' && pad != '\n') { Data.Write(pad); }
+                    if (pad != 0 && pad != '\r' && pad != '\n') { Append(pad); }
                     continue;
                 }
 
@@ -1082,18 +1163,18 @@ namespace BX.SJ
                 if (c == '*' && (i < (data.Length - 1) ? data[i + 1] : '\0') == '/')
                 {
                     // Very fun escape action (Write as '*\/' instead of '*/' which ends comment)
-                    Data.Write(c);
-                    Data.Write('\\');
+                    Append(c);
+                    Append('\\');
                     continue;
                 }
 
-                Data.Write(c);
+                Append(c);
                 if (c == '\n')
                 {
                     WriteIndent(s.depth);
                 }
             }
-            Data.Write("*/");
+            Append("*/");
 
             s.fmtExpect = FormatExpect.None;
             if (indentSize > 0)
@@ -1101,7 +1182,7 @@ namespace BX.SJ
                 s.fmtExpect = FormatExpect.NewlineIndent;
                 if (newlineImmediately)
                 {
-                    Data.Write('\n');
+                    Append('\n');
                     s.fmtExpect &= ~FormatExpect.Newline;
                 }
             }
@@ -1137,22 +1218,22 @@ namespace BX.SJ
             s.MarkWrittenComment();
             PrepareCommentValue(hasNextValue);
 
-            Data.Write("//");
+            Append("//");
             for (int i = -1; i < data.Length; i++)
             {
                 if (i < 0)
                 {
-                    if (prefixPad != 0 && prefixPad != '\r' && prefixPad != '\n') { Data.Write(prefixPad); }
+                    if (prefixPad != 0 && prefixPad != '\r' && prefixPad != '\n') { Append(prefixPad); }
                     continue;
                 }
 
                 char c = data[i];
-                Data.Write(c);
+                Append(c);
                 if (c == '\n')
                 {
                     WriteIndent(s.depth);
-                    Data.Write("//");
-                    if (prefixPad != 0 && prefixPad != '\r' && prefixPad != '\n') { Data.Write(prefixPad); }
+                    Append("//");
+                    if (prefixPad != 0 && prefixPad != '\r' && prefixPad != '\n') { Append(prefixPad); }
                 }
             }
 
@@ -1160,7 +1241,7 @@ namespace BX.SJ
             // something something FormatExpect is done after Expect tokens and this is whitespace sensitive
             if (s.depth > 0 && (s.expect & Expect.Comma) == Expect.Comma)
             {
-                Data.Write('\n');
+                Append('\n');
                 s.fmtExpect &= ~FormatExpect.Newline;
             }
 

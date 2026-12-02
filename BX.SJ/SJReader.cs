@@ -3,8 +3,6 @@ using BX.SJ.Collections;
 using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Xml.Linq;
-using static BX.SJ.SJReader;
 
 namespace BX.SJ
 {
@@ -174,11 +172,7 @@ namespace BX.SJ
         [Flags]
         public enum Expect
         {
-            None = 0,
-            Comma = 1 << 0,   // Used for checking duplicate and trailing commas
-            Key = 1 << 1,     // Used for checking key type on key entries
-            Colon = 1 << 2,   // Used for checking duplicate colons and required value entries after key
-            NotType = 1 << 3, // Used for checking duplicate types
+            None = 0, Comma = 1 << 0, Key = 1 << 1, Colon = 1 << 2, NotType = 1 << 3,
         }
         public struct State
         {
@@ -334,7 +328,7 @@ namespace BX.SJ
         }
 
         private SJReadOnlyBuffer _buffer;
-        private int _bufferVersion;
+        private int _lastBufferVersion;
         // Memory<char> is essentially memory with borrowing / ownership / lifetime
         // There isn't much need to do this, as the memory region given to the
         // reader may be disposed and that can cause a problem..
@@ -342,10 +336,10 @@ namespace BX.SJ
         // here and only support types that can be implicitly converted)
         public SJReader SetData(SJReadOnlyBuffer buffer)
         {
-            if (ReferenceEquals(this._buffer, buffer)) return this;
+            if (ReferenceEquals(_buffer, buffer)) return this;
 
             _buffer = buffer;
-            _bufferVersion = buffer?.Version ?? 0;
+            _lastBufferVersion = buffer?.Version ?? 0;
             Reset();
             return this;
         }
@@ -354,10 +348,10 @@ namespace BX.SJ
             if (_buffer != null)
             {
                 // Check if dirty
-                if (_bufferVersion != _buffer.Version)
+                if (_lastBufferVersion != _buffer.Version)
                 {
                     Reset();
-                    _bufferVersion = _buffer.Version;
+                    _lastBufferVersion = _buffer.Version;
                 }
 
                 r = _buffer.Data;
@@ -400,12 +394,6 @@ namespace BX.SJ
         {
             Error = err;
             return value;
-        }
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ref readonly Value WithError(in Value value, string err)
-        {
-            Error = err;
-            return ref value;
         }
 
         /// <summary>

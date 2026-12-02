@@ -174,7 +174,7 @@ namespace BX.SJ
             CheckDisposed();
             percent = Math.Clamp(percent, 0f, 1f);
 
-            // ↓ If you know math beyond primary grade skibidi level, please simplify
+            // ↓ If you know math beyond primary grade level, please simplify
             int excess = (int)((Capacity - Length) * percent);
             ResizeTo(Capacity - excess);
 
