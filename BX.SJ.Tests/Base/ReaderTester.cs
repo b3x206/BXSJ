@@ -257,7 +257,7 @@ public static class ReaderTester
             case SJType.Error:
                 {
                     // Should be able to quit the loop. Note that Ended will also be marked on a case of error.
-                    Console.WriteLine($"Error | Exiting {root} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
+                    Console.WriteLine($"Error | Exiting {root.ToString()} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
                     if (throwError)
                     {
                         reader.ThrowError();
@@ -350,7 +350,9 @@ public static class ReaderTester
             case SJType.Error:
                 {
                     // Should be able to quit the loop. Note that Ended will also be marked on a case of error.
-                    Console.WriteLine($"Error | Exiting {root} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
+                    // https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.interpolatedstringhandlerattribute
+                    // not supported in .NET standard 2.1
+                    Console.WriteLine($"Error | Exiting {root.ToString()} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
                     if (throwError)
                     {
                         reader.ThrowError();
@@ -498,7 +500,7 @@ public static class ReaderTester
             case SJType.Error:
                 {
                     // Should be able to quit the loop. Note that Ended will also be marked on a case of error.
-                    Console.WriteLine($"Error | Exiting {root} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
+                    Console.WriteLine($"Error | Exiting {root.ToString()} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
                     if (throwError)
                     {
                         reader.ThrowError();
@@ -623,41 +625,41 @@ public static class ReaderTester
     }
 
     // With data provider
-    public static StringBuilder ReadWithTokens<TData>(TData data, bool jsc = false, bool throwError = true)
-        where TData : ISJDataReader
-    {
-        using var r = new SJReader(data);
-        r.allowComments = jsc;
-        return ReadWithTokens(r, throwError);
-    }
-    public static StringBuilder Read<TData>(TData data, bool jsc = false, bool indents = false, bool typePrefix = false)
-        where TData : ISJDataReader
-    {
-        using var r = new SJReader(data);
-        r.allowComments = jsc;
-        return Read(r, indents: indents, typePrefix: typePrefix);
-    }
-    public static StringBuilder ReadBXSJWithTokens<TData>(TData data,
-        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
-    ) where TData : ISJDataReader
-    {
-        using var r = new SJReader(data);
-        r.allowComments = comments;
-        r.allowOtherKeyTypes = otherKeys;
-        r.allowTrailingComma = trailingComma;
-        r.allowTypes = types;
-        return ReadWithTokens(r);
-    }
-    public static StringBuilder ReadBXSJ<TData>(
-        TData data, bool indents = false, bool typePrefix = false,
-        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
-    ) where TData : ISJDataReader
-    {
-        using var r = new SJReader(data);
-        r.allowComments = comments;
-        r.allowOtherKeyTypes = otherKeys;
-        r.allowTrailingComma = trailingComma;
-        r.allowTypes = types;
-        return Read(r, indents: indents, typePrefix: typePrefix);
-    }
+    //public static StringBuilder ReadWithTokens<TData>(string data, bool jsc = false, bool throwError = true)
+    //    where TData : ISJDataReader
+    //{
+    //    using var r = new SJReader().SetData(data);
+    //    r.allowComments = jsc;
+    //    return ReadWithTokens(r, throwError);
+    //}
+    //public static StringBuilder Read<TData>(TData data, bool jsc = false, bool indents = false, bool typePrefix = false)
+    //    where TData : ISJDataReader
+    //{
+    //    using var r = new SJReader(data);
+    //    r.allowComments = jsc;
+    //    return Read(r, indents: indents, typePrefix: typePrefix);
+    //}
+    //public static StringBuilder ReadBXSJWithTokens<TData>(TData data,
+    //    bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
+    //) where TData : ISJDataReader
+    //{
+    //    using var r = new SJReader(data);
+    //    r.allowComments = comments;
+    //    r.allowOtherKeyTypes = otherKeys;
+    //    r.allowTrailingComma = trailingComma;
+    //    r.allowTypes = types;
+    //    return ReadWithTokens(r);
+    //}
+    //public static StringBuilder ReadBXSJ<TData>(
+    //    TData data, bool indents = false, bool typePrefix = false,
+    //    bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
+    //) where TData : ISJDataReader
+    //{
+    //    using var r = new SJReader(data);
+    //    r.allowComments = comments;
+    //    r.allowOtherKeyTypes = otherKeys;
+    //    r.allowTrailingComma = trailingComma;
+    //    r.allowTypes = types;
+    //    return Read(r, indents: indents, typePrefix: typePrefix);
+    //}
 }

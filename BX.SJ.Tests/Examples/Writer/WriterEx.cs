@@ -9,7 +9,7 @@ namespace BX.SJ.Tests.Examples
     {
         public static void TMain(string[] args)
         {
-            using var writer = new SJWriter(new SJStringWriter())
+            using var writer = new SJWriter()
             {
                 indentSize = 4,
                 ThrowOnError = false,
@@ -19,7 +19,7 @@ namespace BX.SJ.Tests.Examples
                 allowOtherKeyTypes = true,
                 allowTypes = true
             };
-            Debug.Assert(writer.Data.CanRead, "Data must be readable to be able to present the final non standard data");
+            writer.SetData(SJBuffer.Builder());
 
             // Comments can be written anywhere in document. Comments write newlines regardless of the indent size.
             // Multiline comments can contain \n and other characters, but they aren't indented to the depth automatically.
@@ -27,7 +27,7 @@ namespace BX.SJ.Tests.Examples
             writer.WriteComment("Interoperability machine broke", pad: '_', newlineImmediately: false);
             // ↓ Will write "//↑ jSON 😭\n"
             writer.WriteCommentLine("↑ jSON 😭", prefixPad: '\0'); // Prefix pad cannot be \r, \n or \0. It is silently ignored and no pad is done
-            Console.WriteLine(writer.Data.ReadWritten());
+            Console.WriteLine(writer.ReadData());
 
             // Comment lines can be written after the document has ended:
             writer.Write(1234.1234f);
@@ -43,7 +43,7 @@ namespace BX.SJ.Tests.Examples
 
             // The state will have it's "written comment" marked:
             Console.WriteLine($"Has written comment: {writer.S.WrittenComment}");
-            Console.WriteLine($"Final state: {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Final state: {writer.ReadData()}");
             writer.Reset();
 
             // The trailing comma only occurs on one condition : A comment does not defer the comma per user's input. Let's demo this with an array.
@@ -61,7 +61,7 @@ namespace BX.SJ.Tests.Examples
                 writer.WriteCommentLine("Unexpectedly, the dev lied to us!", hasNextValue: true);
             } // The "allowTrailingComma" check will be done here.
             Console.WriteLine($"Has trailing comma: {writer.S.WrittenTrailingComma}");
-            Console.WriteLine($"Final state: {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Final state: {writer.ReadData()}");
             writer.Reset();
 
             // Other key types allowed are any SJ type that isn't recursive.
@@ -88,7 +88,7 @@ namespace BX.SJ.Tests.Examples
                 // writer.WriteBool(true);
             }
             Console.WriteLine($"Has custom key: {writer.S.WrittenCustomKey}");
-            Console.WriteLine($"Final state: {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Final state: {writer.ReadData()}");
             writer.Reset();
 
             // Type prefixes can be written as extra metadata.
@@ -149,7 +149,7 @@ namespace BX.SJ.Tests.Examples
                 writer.WriteNull(); // :shrug:
             }
             Console.WriteLine($"Has type literals (or types): {writer.S.WrittenType}");
-            Console.WriteLine($"Final state: {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Final state: {writer.ReadData()}");
 
             // Note : If errors are ignored, SJWriter keeps writing :P
             // Unwinding an erroreneous implicit stack is easier with exceptions,

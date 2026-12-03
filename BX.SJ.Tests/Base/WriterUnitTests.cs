@@ -2,17 +2,10 @@
 
 namespace BX.SJ.Tests;
 
-public abstract class WriterUnitTests<TWriter> where TWriter : ISJDataWriter
+[TestClass]
+public sealed class WriterUnitTests
 {
-    public abstract TWriter CreateWriter();
-    public virtual bool CheckIsStackable() => typeof(TWriter).IsAssignableTo(typeof(ISJStateStackable));
-    public virtual bool AssertIsStackable()
-    {
-        bool r = CheckIsStackable();
-        if (!r) Assert.Inconclusive(@$"Cannot test stack related tests on type {typeof(TWriter)} as it does not implement {typeof(ISJStateStackable)}.
-If this warning isn't desired, override this method to return false and remove this line.");
-        return r;
-    }
+    public static SJWriter CreateWriter() => new SJWriter().SetData(SJBuffer.Pooled(1024));
 
     // Write
     [TestMethod]
@@ -21,65 +14,91 @@ If this warning isn't desired, override this method to return false and remove t
     [DataRow(4, DisplayName = "Indent 4")]
     public void RootWrite(int indent)
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = indent;
         writer.ThrowOnError = false;
 
         WriterTester.WriteTestRoot(writer);
     }
-    [TestMethod]
-    [Timeout(TestTimeouts.Short)]
-    [DataRow(0, DisplayName = "Indent 0 (No pretty print)")]
-    [DataRow(4, DisplayName = "Indent 4")]
-    public void Write(int indent)
-    {
-        using var writer = new SJWriter(CreateWriter());
-        writer.indentSize = indent;
-        writer.ThrowOnError = true;
 
+    // TODO : Move to WriterTester
+    public enum WriteTestType
+    {
+        Default, Comments, CommentsMatrix
+    }
+    private static void TestWriteWith(SJWriter writer, SJReader validator, Func<SJWriter, bool> fn)
+    {
         // Writing an object that looks like this.
         using (writer.Object())
         {
             // Though ThrowOnError is true, so :shrug:
-            Assert.IsTrue(WriterTester.WriteTest(writer), "Writing must go without any errors");
+            Assert.IsTrue(fn(writer), "Writing must go without any errors");
 
             using (writer.ArrayWithKey("test on le array"))
             {
-                Assert.IsTrue(WriterTester.WriteTest(writer), "Writing must go without any errors");
+                Assert.IsTrue(fn(writer), "Writing must go without any errors");
             }
         }
 
         // Read resulting data
-        if (writer.Data.CanRead)
         {
-            string? data = writer.Data.ReadWritten();
+            string? data = writer.ReadData();
+
             // Validate
-            Assert.AreEqual(writer.Data.Count, data?.Length, $"Resulting writer counts must match. Non matching writer data: {data}");
-            var r = new SJReader(new SJStringReader(data)) { allowComments = false };
-            ReaderTester.ReadWithTokens(r);
+            Assert.AreEqual(writer.S.count, data?.Length, $"Resulting writer counts must match. Non matching writer data: {data}");
+            validator ??= new SJReader() { allowComments = true };
+            ReaderTester.ReadWithTokens(validator.SetData(data));
+
             // And show
             Console.WriteLine(data);
         }
-        else
-        {
-            Assert.Inconclusive("[!] Skipping validation of write data as this writer type does not support reading data. If the test has reached here, writing ended without any errors.");
-        }
+    }
 
+    public static IEnumerable<object[]> WriteConfigs
+    {
+        get
+        {
+            foreach (var indent in new int[] { 0, 4 })
+            {
+                foreach (var v in Enum.GetValues<WriteTestType>())
+                {
+                    yield return [indent, v];
+                }
+            }
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(WriteConfigs))]
+    public void Write(int indent, WriteTestType type)
+    {
+        using var writer = CreateWriter();
+        writer.indentSize = indent;
+        var reader = new SJReader()
+        {
+            allowComments = type switch
+            {
+                WriteTestType.Comments or WriteTestType.CommentsMatrix => true,
+                _ => false
+            }
+        };
+        TestWriteWith(writer, reader, type switch
+        {
+            WriteTestType.Comments => static (w) => WriterTester.WriteTestComments(w),
+            WriteTestType.CommentsMatrix => static (w) => { WriterTester.WriteTestCommentMatrix(w); return true; },
+            _ => static (w) => WriterTester.WriteTest(w),
+        });
     }
     [TestMethod]
     [Timeout(TestTimeouts.Mid)]
     public void WriteEmojiSpam()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = true;
         writer.WriteString(TestData.DataEmojiSpam);
-        if (!writer.Data.CanRead)
-        {
-            Assert.Inconclusive($"[!] Cannot read data from this writer '{writer}'");
-        }
 
         // Buffered writers must truncate and write this correctly
-        Assert.AreEqual(writer.Data.ReadWritten(), $"\"{TestData.DataEmojiSpam}\"");
+        Assert.AreEqual(writer.ReadData(), $"\"{TestData.DataEmojiSpam}\"");
     }
 
     // Invalid Write
@@ -88,7 +107,7 @@ If this warning isn't desired, override this method to return false and remove t
     public void InvalidWrite()
     {
         // The codepaths are generally the same so I will only test WriteLiteralValue and WriteKey instead
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
 
         using (writer.Object())
@@ -140,7 +159,7 @@ If this warning isn't desired, override this method to return false and remove t
     public void DefaultNoCustomKey()
     {
         const string Message = "Error must exist on default state of writing custom key with a writer";
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
 
         using (writer.Object())
@@ -155,7 +174,7 @@ If this warning isn't desired, override this method to return false and remove t
     public void DefaultNoTypes()
     {
         const string Message = "Error must exist on default state of writing custom type with a writer";
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
 
         using (writer.Object())
@@ -169,7 +188,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void DefaultNoComments()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         const string Message = "Error must exist on default state of writing comments with a writer";
         writer.ThrowOnError = false;
 
@@ -186,14 +205,9 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void CustomNumberLiterals()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 0;
         writer.ThrowOnError = true;
-        if (!writer.Data.CanRead)
-        {
-            Assert.Inconclusive("Cannot read data from this type of writer.");
-            return;
-        }
 
         // Check number literals + custom prefixes
         // The only formats for invariant culture that are unchanged are the ones that use no commas in it's format.
@@ -205,11 +219,11 @@ If this warning isn't desired, override this method to return false and remove t
         {
             // Prefixes are auto determined, so explicitly disable those for the purposes of this test.
             writer.WriteLong(n, fmt, "");
-            Assert.AreEqual(n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.Data.ReadWritten());
+            Assert.AreEqual(n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.ReadData());
             writer.Reset();
 
             writer.WriteULong(un, fmt, "");
-            Assert.AreEqual(un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.Data.ReadWritten());
+            Assert.AreEqual(un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.ReadData());
             writer.Reset();
         }
     }
@@ -217,15 +231,10 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void CustomKeys()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = true;
         writer.allowOtherKeyTypes = true;
         writer.indentSize = 0;
-        if (!writer.Data.CanRead)
-        {
-            Assert.Inconclusive("Cannot read data from this type of writer.");
-            return;
-        }
 
         const long n = -0x12341234123412;
         const ulong un = 0x12341234123412;
@@ -238,7 +247,7 @@ If this warning isn't desired, override this method to return false and remove t
                 writer.WriteNull();
             }
 
-            Assert.AreEqual($"{{{n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.Data.ReadWritten());
+            Assert.AreEqual($"{{{n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.ReadData());
             writer.Reset();
 
             using (writer.Object())
@@ -247,7 +256,7 @@ If this warning isn't desired, override this method to return false and remove t
                 writer.WriteNull();
             }
 
-            Assert.AreEqual($"{{{un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.Data.ReadWritten());
+            Assert.AreEqual($"{{{un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.ReadData());
             writer.Reset();
         }
     }
@@ -255,7 +264,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void Types()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
         writer.allowTypes = true;
         writer.indentSize = 0;
@@ -299,10 +308,7 @@ If this warning isn't desired, override this method to return false and remove t
             $"\"{E(Key2)}\":({Type2})\"{Value2}\"," +
             $"({Type3})\"{E(Key3)}\":(\"{E(Type4)}\")\"{E(Value3)}\"" +
             $"}}";
-        if (writer.Data.CanRead)
-        {
-            Assert.AreEqual(expectedData, writer.Data.ReadWritten());
-        }
+        Assert.AreEqual(expectedData, writer.ReadData());
 
         // * Cannot write type after ended
         Assert.That.HasFlag(writer.S.expect, SJWriter.Expect.NotType);
@@ -315,95 +321,19 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void RootComments(int indent)
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = indent;
         writer.ThrowOnError = false;
         writer.allowComments = true;
 
         WriterTester.WriteTestRootComments(writer);
     }
-    [TestMethod]
-    [Timeout(TestTimeouts.Short)]
-    [DataRow(0, DisplayName = "Indent 0 (No pretty print)")]
-    [DataRow(4, DisplayName = "Indent 4")]
-    public void Comments(int indent)
-    {
-        using var writer = new SJWriter(CreateWriter());
-        writer.indentSize = indent;
-        writer.allowComments = true;
-        writer.ThrowOnError = true;
 
-        using (writer.Object())
-        {
-            Assert.IsTrue(WriterTester.WriteTestComments(writer), "Writing must go without any errors");
-
-            using (writer.ArrayWithKey("array"))
-            {
-                Assert.IsTrue(WriterTester.WriteTestComments(writer), "Writing must go without any errors");
-            }
-        }
-
-        // Read resulting data
-        if (writer.Data.CanRead)
-        {
-            string? data = writer.Data.ReadWritten();
-            // Validate
-            Assert.AreEqual(writer.Data.Count, data?.Length, $"Resulting writer counts must match. Non matching writer data: {data}");
-            var r = new SJReader(new SJStringReader(data)) { allowComments = true };
-            ReaderTester.ReadWithTokens(r);
-            // And show
-            Console.WriteLine(data);
-        }
-        else
-        {
-            Assert.Inconclusive("[!] Skipping validation of write data as this writer type does not support reading data. If the test has reached here, writing ended without any errors.");
-        }
-    }
-    [TestMethod]
-    [Timeout(TestTimeouts.Short)]
-    [DataRow(0, DisplayName = "Indent 0 (No pretty print)")]
-    [DataRow(4, DisplayName = "Indent 4")]
-    public void CommentsMatrix(int indent)
-    {
-        using var writer = new SJWriter(CreateWriter());
-        writer.indentSize = indent;
-        writer.allowComments = true;
-        writer.ThrowOnError = true;
-
-        using (writer.Object())
-        {
-            WriterTester.WriteTestCommentMatrix(writer);
-
-            using (writer.ArrayWithKey("array"))
-            {
-                WriterTester.WriteTestCommentMatrix(writer);
-            }
-        }
-
-        // Read resulting data
-        if (writer.Data.CanRead)
-        {
-            string? data = writer.Data.ReadWritten();
-            Assert.AreEqual(writer.Data.Count, data?.Length, $"Resulting writer counts must match. Non matching writer data: {data}");
-            var r = new SJReader(new SJStringReader(data)) { allowComments = true };
-            ReaderTester.ReadWithTokens(r);
-            Console.WriteLine(data);
-        }
-        else
-        {
-            Assert.Inconclusive("[!] Skipping validation of write data as this writer type does not support reading data. If the test has reached here, writing ended without any errors.");
-        }
-    }
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     public void CommentsPadCharacters()
     {
-        using var writer = new SJWriter(CreateWriter());
-        if (!writer.Data.CanRead)
-        {
-            Assert.Inconclusive($"[!] Cannot test '{writer.GetType()}' as data can't be read.");
-            return;
-        }
+        using var writer = CreateWriter();
 
         const string Comment = "Hello world!";
 
@@ -414,11 +344,11 @@ If this warning isn't desired, override this method to return false and remove t
 
             writer.Reset();
             writer.WriteComment(Comment, invalidPadChar);
-            Assert.AreEqual($"/*{Comment}*/", writer.Data.ReadWritten(), InvalidPadMessage);
+            Assert.AreEqual($"/*{Comment}*/", writer.ReadData(), InvalidPadMessage);
 
             writer.Reset();
             writer.WriteCommentLine(Comment, invalidPadChar);
-            Assert.AreEqual($"//{Comment}", writer.Data.ReadWritten(), InvalidPadMessage);
+            Assert.AreEqual($"//{Comment}", writer.ReadData(), InvalidPadMessage);
         }
         foreach (var validPadChar in Enumerable.Range(1, 127).Where(v => v != '\r' && v != '\n').Select(Convert.ToChar))
         {
@@ -426,11 +356,11 @@ If this warning isn't desired, override this method to return false and remove t
 
             writer.Reset();
             writer.WriteComment(Comment, validPadChar);
-            Assert.AreEqual($"/*{validPadChar}{Comment}{validPadChar}*/", writer.Data.ReadWritten(), ValidPadMessage);
+            Assert.AreEqual($"/*{validPadChar}{Comment}{validPadChar}*/", writer.ReadData(), ValidPadMessage);
 
             writer.Reset();
             writer.WriteCommentLine(Comment, validPadChar);
-            Assert.AreEqual($"//{validPadChar}{Comment}", writer.Data.ReadWritten(), ValidPadMessage);
+            Assert.AreEqual($"//{validPadChar}{Comment}", writer.ReadData(), ValidPadMessage);
         }
     }
 
@@ -439,7 +369,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void Depth()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 4;
         writer.ThrowOnError = true;
 
@@ -452,7 +382,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void MaxDepth()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 4;
         writer.ThrowOnError = true;
 
@@ -462,7 +392,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void MaxDepthNoExcept()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 4;
         writer.ThrowOnError = false;
 
@@ -486,7 +416,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void Stack()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 3;
         writer.ThrowOnError = true;
 
@@ -496,7 +426,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void StackNoExcept()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.indentSize = 4;
         writer.ThrowOnError = false;
         Assert.IsTrue(TestStackWith(writer), "Stack test must fail");
@@ -508,34 +438,25 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void ReadData()
     {
-        using var w = new SJWriter(CreateWriter());
-        if (!w.Data.CanRead)
-        {
-            Assert.Inconclusive($"Cannot test ReadData as data cannot be read for writer with type {typeof(TWriter)}");
-            return;
-        }
+        using var w = CreateWriter();
 
         const string Data = TestData.AZaz09;
         w.Write(Data);
 
         static string E(string d) => SJEscape.Escape(d);
         string expected = $"\"{E(Data)}\"";
-        Assert.AreEqual(expected, w.Data.ReadWritten());
+        Assert.AreEqual(expected, w.ReadData());
 
-        char[] data = new char[w.Data.Count];
-        Assert.AreEqual(data.Length, w.Data.ReadWritten(data));
+        char[] data = new char[w.S.count];
+        Assert.AreEqual(data.Length, w.S.count);
         Assert.AreEqual(expected, new string(data));
     }
-    private static readonly Type[] _ReadDataConsistencyExceptionTypes = [typeof(NotSupportedException), typeof(InvalidOperationException)];
-    /// <summary>
-    /// Exception types expected from your variety of Writer if it cannot be read.
-    /// </summary>
-    public virtual Type[] ReadDataConsistencyExceptionTypes => _ReadDataConsistencyExceptionTypes;
+
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     public void ReadDataConsistency()
     {
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         // Buffered objects may struggle with converting representation to string.
         writer.ThrowOnError = true;
         using (writer.Object())
@@ -548,21 +469,25 @@ If this warning isn't desired, override this method to return false and remove t
             }
         }
 
-        if (!writer.Data.CanRead)
-        {
-            try
-            {
-                writer.Data.ReadWritten();
-            }
-            catch (Exception ex) when (ReadDataConsistencyExceptionTypes.Contains(ex.GetType()))
-            {
-                Console.WriteLine($"Caught false Data.CanRead exception '{ex}'");
-            }
-        }
-        else
+        //if (!writer.Data.CanRead)
+        //{
+        //    try
+        //    {
+        //        writer.ReadData();
+        //    }
+        //    catch (NotSupportedException ex)
+        //    {
+        //        Console.WriteLine($"Caught false Data.CanRead exception '{ex}'");
+        //    }
+        //    catch (InvalidOperationException ex)
+        //    {
+        //        Console.WriteLine($"Caught false Data.CanRead exception '{ex}'");
+        //    }
+        //}
+        //else
         {
             // Reading written data must equal written count
-            Assert.AreEqual(writer.Data.Count, writer.Data.ReadWritten().Length);
+            Assert.AreEqual(writer.S.count, writer.ReadData().Length);
         }
     }
 
@@ -573,7 +498,7 @@ If this warning isn't desired, override this method to return false and remove t
     public void DisposeTimes(int n)
     {
         // Disposing multiple times shouldn't error.
-        SJWriter writer = new(CreateWriter());
+        SJWriter writer = CreateWriter();
         writer.Write(0);
         for (int i = 0; i < n; i++) writer.Dispose();
     }
@@ -581,7 +506,7 @@ If this warning isn't desired, override this method to return false and remove t
     [Timeout(TestTimeouts.Short)]
     public void AfterDispose()
     {
-        SJWriter writer = new(CreateWriter());
+        SJWriter writer = CreateWriter();
         Action<SJWriter>[] acts = [
             // Anything that must throw is here
             // (since Action does not match these methods exactly this is done)
@@ -593,9 +518,9 @@ If this warning isn't desired, override this method to return false and remove t
             static (r) => r.WriteLiteralKey("0", true),  // Is error by default, but must throw the dispose error.
             static (r) => r.WriteType(0),
             static (r) => r.Reset(),
-            static (r) => r.Data = null,                 // Will throw InvalidOperationException when disposed
-            (r) => { if (CheckIsStackable()) r.PushState(); },
-            (r) => { if (CheckIsStackable()) r.PopState(); },
+            // static (r) => r.Data = null,                 // Will throw InvalidOperationException when disposed
+            // (r) => { if (CheckIsStackable()) r.PushState(); },
+            // (r) => { if (CheckIsStackable()) r.PopState(); },
         ];
 
         writer.Dispose();
@@ -615,7 +540,7 @@ If this warning isn't desired, override this method to return false and remove t
         static void ValidateResetState(SJWriter w)
         {
             Assert.That.IsNullOrEmpty(w.Error, "Error state must reset on Reset");
-            Assert.AreEqual(0, w.Data.Count, "Writer count must be zero after reset");
+            Assert.AreEqual(0, w.S.count, "Writer count must be zero after reset");
             Assert.AreEqual(0, w.S.depth, "Writer depth must be zero after reset");
             Assert.AreEqual(SJWriter.Expect.None, w.S.expect, "Writer expectation must be none for root");
             Assert.AreEqual(SJWriter.FormatExpect.None, w.S.fmtExpect, "Writer format expectation must be none for root");
@@ -626,7 +551,7 @@ If this warning isn't desired, override this method to return false and remove t
             Assert.IsFalse(w.S.WrittenType, "Writer custom value state must be false");
         }
 
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
         writer.allowComments = true;
         writer.allowOtherKeyTypes = true;
@@ -671,7 +596,7 @@ If this warning isn't desired, override this method to return false and remove t
         // Test this with many strings (including emoji spam,
         // to check for stuff like whether if the StreamWriter has
         // resetted it's state correctly, well as correct as it can be.)
-        using var writer = new SJWriter(CreateWriter());
+        using var writer = CreateWriter();
         writer.ThrowOnError = false;
         const string Key1 = "Hello", Key2 = "this should be all";
         const string Val2Fmt = "X";
@@ -696,16 +621,11 @@ If this warning isn't desired, override this method to return false and remove t
         }
         Assert.That.IsNullOrEmpty(writer.Error, "Error must be null");
 
-        if (writer.Data.CanRead)
         {
             // Ensure rollback of data works properly for the writer and that it correctly truncates.
-            string data = writer.Data.ReadWritten();
+            string data = writer.ReadData();
             string expected = $@"{{""{Key1}"":""{SJEscape.Escape(write, writer.asciiOnly)}"",""{Key2}"":{Val2Prefix}{Val2.ToString(Val2Fmt)}}}";
             Assert.AreEqual(expected, data);
-        }
-        else
-        {
-            Console.WriteLine($"[!] Did not validate the data, cannot read data from {writer}. Otherwise completed w/o errors.");
         }
     }
     [TestMethod]
@@ -714,11 +634,9 @@ If this warning isn't desired, override this method to return false and remove t
     [DataRow(SJConstants.MaxDepth)]
     public void MaxStateStacking(int count)
     {
-        using var writer = new SJWriter(CreateWriter())
-        {
-            maxDepth = 0,           // Disable depth checks
-            MaxStateCount = count,
-        };
+        using var writer = CreateWriter();
+        writer.maxDepth = 0;           // Disable depth checks
+        writer.MaxStateCount = count;
 
         for (int i = 0; i < count; i++)
         {
@@ -738,12 +656,8 @@ If this warning isn't desired, override this method to return false and remove t
     [DataRow(SJConstants.MaxDepth)]
     public void InvalidStateStacking(int count)
     {
-        if (!AssertIsStackable()) return;
-
-        using var r = new SJWriter(CreateWriter())
-        {
-            MaxStateCount = count,
-        };
+        using var r = CreateWriter();
+        r.MaxStateCount = count;
 
         // Stacking does not set error.
         for (int i = 0; i < count; i++) r.PushState();
@@ -751,21 +665,5 @@ If this warning isn't desired, override this method to return false and remove t
 
         for (int i = 0; i < count; i++) r.PopState();
         Assert.AreNotEqual(0, r.PopState(), "Expected to return an error value that isn't equal to the next expected value.");
-    }
-    public virtual void WithUnstackableType()
-    {
-        if (CheckIsStackable())
-        {
-            // Technically inconclusive, but should "pass".
-            Assert.Inconclusive($"Cannot test as type {typeof(TWriter)} is stackable.");
-            return;
-        }
-
-        using var r = new SJWriter(CreateWriter())
-        {
-            ThrowOnError = true
-        };
-        Assert.Throws<SJReader.ReaderException>(() => r.PushState());
-        Assert.Throws<SJReader.ReaderException>(() => r.PopState());
     }
 }

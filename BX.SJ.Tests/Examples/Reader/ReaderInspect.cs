@@ -22,12 +22,12 @@ namespace BX.SJ.Tests.Examples
         // A generic reader loop that will write the output into a Dictionary, alongside it's convenience type.
         // If you plan to use this seriously, I recommend doing something like SJTree instead of this.
         // (how ironic, this is probably better than the current BXSave in terms of performance, maybe.)
-        public sealed class ValueOrList : IEnumerable<SJReader.Value>
+        public sealed class ValueOrList : IEnumerable<SJReader.BufferValue>
         {
-            private SJReader.Value _Value;
-            public SJReader.Value Value => _Value;
-            private readonly Lazy<List<SJReader.Value>> _Values = new Lazy<List<SJReader.Value>>();
-            public SJReader.Value NonMetaValue => this.FirstOrDefault(v => v.i.type switch
+            private SJReader.BufferValue _Value;
+            public SJReader.BufferValue Value => _Value;
+            private readonly Lazy<List<SJReader.BufferValue>> _Values = new Lazy<List<SJReader.BufferValue>>();
+            public SJReader.BufferValue NonMetaValue => this.FirstOrDefault(v => v.i.type switch
             {
                 SJType.Comment => false,
                 SJType.Type => false,
@@ -36,7 +36,7 @@ namespace BX.SJ.Tests.Examples
 
             public int Count { get; private set; }
 
-            public void Add(SJReader.Value v)
+            public void Add(SJReader.BufferValue v)
             {
                 if (++Count > 1)
                 {
@@ -47,13 +47,24 @@ namespace BX.SJ.Tests.Examples
                     _Value = v;
                 }
             }
+            public void Add(SJReader.Value v)
+            {
+                if (++Count > 1)
+                {
+                    _Values.Value.Add(v.ToBufferValue());
+                }
+                else
+                {
+                    _Value = v.ToBufferValue();
+                }
+            }
             public void Add(ValueOrList vs)
             {
                 if (vs is null) return;
                 foreach (var v in vs) Add(v);
             }
 
-            public IEnumerator<SJReader.Value> GetEnumerator()
+            public IEnumerator<SJReader.BufferValue> GetEnumerator()
             {
                 if (Count > 0)
                 {

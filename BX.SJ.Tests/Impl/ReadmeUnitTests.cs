@@ -25,14 +25,14 @@ public sealed class ReadmeUnitTests
                     case 'x': result.X = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
                     case 'y': result.Y = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
                     case 'z': result.Z = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
-                    default: throw new Exception($"Invalid Vector3 key : {key}");
+                    default: throw new Exception($"Invalid Vector3 key : {new string(key.TrySlice())}");
                 }
             }
             return result;
         }
 
         const string data = @"{ ""x"": 42.0, ""y"": -42.0, ""z"": 0.0 }";
-        var reader = new SJReader(new SJStringReader(data));
+        var reader = new SJReader().SetData(data);
 
         for (SJReader.Value root = reader.Read(); !reader.S.ended; root = reader.Read())
         {
@@ -69,7 +69,7 @@ public sealed class ReadmeUnitTests
                     case 'x': result.X = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
                     case 'y': result.Y = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
                     case 'z': result.Z = float.Parse(value.Slice(), CultureInfo.InvariantCulture); break;
-                    default: throw new Exception($"Invalid key : {key}");
+                    default: throw new Exception($"Invalid key : {new string(key.TrySlice())}");
                 }
             }
             return result;
@@ -94,8 +94,8 @@ public sealed class ReadmeUnitTests
         // Now deserialize it
         position = Vector3.Zero;
 
-        string data = writer.Data.ReadWritten();
-        using var reader = new SJReader(new SJStringReader(data));
+        string data = writer.ReadData();
+        var reader = new SJReader().SetData(data);
         position = ReadVector3(reader, reader.Read());
 
         // Use ReadData to read the resulting string.
@@ -161,7 +161,7 @@ public sealed class ReadmeUnitTests
             var (process, mustThrow) = p;
             try
             {
-                var reader = new SJReader(new SJStringReader(Data));
+                var reader = new SJReader().SetData(Data);
                 for (var v = reader.Read(); !reader.S.ended; v = reader.Read())
                 {
                     switch (v.i.type)
@@ -229,16 +229,22 @@ public sealed class ReadmeUnitTests
 [1.0, 2.0]
 // Oh well..
 ";
-        var reader = new SJReader(new SJStringReader(Data))
+        var reader = new SJReader()
         {
             allowComments = true,
             // default behaviour captures comments now
         };
+        reader.SetData(Data);
 
         // And this deserialization code is not aware of the default capture comments behaviour
         // ❌ : The Read will have SJType.Comment supplied into it!
         var root = reader.Read();
-        Assert.Throws<ArgumentException>(() => Process(reader, root));
+        try
+        {
+            Process(reader, root);
+            Assert.Fail("Must throw ArgumentException");
+        }
+        catch (ArgumentException) { }
         reader.Reset();
         // ↓ Instead do this
         for (root = reader.Read(); !reader.S.ended; root = reader.Read())

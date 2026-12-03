@@ -11,7 +11,10 @@ namespace BX.SJ
     {
         public enum Type
         {
-            StringBuilder, CharArray, PooledCharArray,
+            // These aren't required to be supported by the SJWriter..
+            StringBuilder,
+            CharArray,
+            PooledCharArray,
         }
         public readonly Type type;
         private int _length;
@@ -71,7 +74,7 @@ namespace BX.SJ
 
         private readonly bool pooledSbCache;
         private bool invalidSbCache = true;
-        private StringBuilder sb;
+        private StringBuilder sb;           // ?? : Could be exposed for dumping, newer .NET can iterate chunks
 
         private bool disposed;
         public bool Sliceable => type switch
@@ -158,6 +161,8 @@ namespace BX.SJ
             _maxCapacity = maxCapacity;
         }
 
+        /// <param name="pooledSbCache">Use a <see cref="ArrayPool{T}"/>ed cache for 
+        /// <see cref="StringBuilder"/>'s contiguous representation.</param>
         public static SJBuffer Builder(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0, bool pooledSbCache = false) =>
             new SJBuffer(Type.StringBuilder, capacity, maxCapacity, pooledSbCache);
         public static SJBuffer Pooled(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0) =>
@@ -170,7 +175,6 @@ namespace BX.SJ
 
         public void TrimExcess(float percent = 0.9f)
         {
-            // Surely, your "harmlessness" will stay, while I am the one that inflicts harm upon you, by just existing..
             CheckDisposed();
             percent = Math.Clamp(percent, 0f, 1f);
 
@@ -290,6 +294,44 @@ namespace BX.SJ
             return size;
         }
 
+        public void CopyTo(Span<char> array, int index = 0)
+        {
+            CheckDisposed();
+            if (array == null) throw new ArgumentNullException(nameof(array));
+            if (index < 0 || index > array.Length) throw new ArgumentOutOfRangeException(nameof(index), index, "Index out of array range");
+            if ((index + Length) > array.Length) throw new ArgumentException("Array is too small to copy to index", nameof(array));
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                case Type.StringBuilder:
+                    sb.CopyTo(0, array.Slice(index), Length);
+                    break;
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    Data.CopyTo(array.Slice(index));
+                    break;
+            }
+        }
+        public bool TryCopyTo(Span<char> array, int index = 0)
+        {
+            CheckDisposed();
+            if (array == null) return false;
+            if (index < 0 || index > array.Length) return false;
+            if ((index + Length) > array.Length) return false;
+
+            switch (type)
+            {
+                default: return false;
+                case Type.StringBuilder:
+                    sb.CopyTo(0, array.Slice(index), Length);
+                    break;
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    return Data.TryCopyTo(array.Slice(index));
+            }
+            return true;
+        }
+
         public void Append(char data)
         {
             EnsureRemaining(1);
@@ -353,8 +395,8 @@ namespace BX.SJ
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
                 case Type.StringBuilder:
-                    sb.Clear();
                     // Cache doesn't need clearing, it will be sliced by sb length.
+                    sb.Clear();
                     break;
                 case Type.CharArray:
                 case Type.PooledCharArray:

@@ -58,10 +58,11 @@ namespace BX.SJ.Tests.Examples
 }
 // And to validate EOF, do this (it was implicit with the last Read() on the old behaviour) ↓
 ";
-            var reader = new SJReader(new SJStringReader(data))
+            var reader = new SJReader()
             {
                 allowComments = true, // This is disabled by default, you must enable it to read comments.
             };
+            reader.SetData(data);
 
             for (var root = reader.Read(); !reader.S.ended; root = reader.Read())
             {

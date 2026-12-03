@@ -7,13 +7,15 @@
     {
         public static void TMain(string[] args)
         {
-            using var writer = new SJWriter(new SJStringWriter())
+            using var writer = new SJWriter()
             {
                 // Enable pretty printing. Setting this 0 or less will disable pretty printing.
                 indentSize = 4,
                 // Don't throw on error for now
                 ThrowOnError = false,
             };
+            writer.SetData(SJBuffer.Pooled(512));
+
             // Writing any of the following in the root is possible, but:
             writer.Write(123.123);
             // Since the depth is zero, the finish flag is set. Meaning it's no longer to write anything later.
@@ -40,7 +42,7 @@
                 writer.Write(5);
             } // writer.EndArray();
               // ↑ The array will end automatically once you go out of using scope.
-            Console.WriteLine($"Result Array : {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Result Array : {writer.ReadData()}");
 
             // To not throw here, reset before writing another root level object..
             writer.Reset();
@@ -84,7 +86,7 @@
               // ↑ The object will end automatically once you go out of using scope.
 
             // Output the resulting JSON like this: (ReadData)
-            Console.WriteLine($"Result Object : {writer.Data.ReadWritten()}");
+            Console.WriteLine($"Result Object : {writer.ReadData()}");
         }
     }
 }

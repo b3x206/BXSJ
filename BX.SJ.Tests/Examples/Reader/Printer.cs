@@ -14,7 +14,7 @@ namespace BX.SJ.Tests.Examples
                 default:
                 case SJType.Error:
                     {
-                        Console.WriteLine($"ReadInner: Error '{reader.Error}' at '{reader.Data.Position}'");
+                        Console.WriteLine($"ReadInner: Error '{reader.Error}' at '{reader.S.current}'");
                         // ^ This could output multiple times, you can add a global flag if that is undesired.
                         // Or you can throw like : reader.ThrowError();
                         break;
@@ -88,9 +88,9 @@ namespace BX.SJ.Tests.Examples
 
         public static void TMain(string[] args)
         {
-            var data = new SJStringReader(args.Length > 1 ? args[1] : 
-                "{ \"foo\": [\"bar\", \"baz\"], \"idk\": 42, \"mango\": { \"6\": 7 } }");
-            var reader = new SJReader(data);
+            var data = args.Length > 1 ? args[1] :
+                "{ \"foo\": [\"bar\", \"baz\"], \"idk\": 42, \"mango\": { \"6\": 7 } }";
+            var reader = new SJReader().SetData(data);
 
             SJReader.Value root = reader.Read();
             var sb = new StringBuilder(512);

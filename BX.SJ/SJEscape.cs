@@ -27,8 +27,11 @@ namespace BX.SJ
         private static readonly EscapeTableAction[] escapeTable;
         static SJEscape()
         {
-            // Could do something like SoA by containing both table entries in a explicitly layouted + sized struct
+            // Could do something like SoA by containing both table entries
+            // in a explicitly layouted + sized struct or tuple.
             // But is fine. This works. Should profile before optimize.
+            // I think this should be interleaved rather than be two arrays though, so that makes it AoS..
+            // Reason why these tables are large is to avoid branching to bound check with a simple AND.
 
             // Hex2IntTable
             const byte AsciiTableMax = sbyte.MaxValue + 1;
@@ -67,7 +70,7 @@ namespace BX.SJ
         private static void SbAppendSpan(StringBuilder sb, ReadOnlySpan<char> c) => sb.Append(c);
 
         /// <summary>
-        /// Escapes <paramref name="content"/> according to JSON. 
+        /// Escapes <paramref name="content"/> according to rfc4627 / Json. 
         /// Does not surround <paramref name="content"/> with '"' character, but escapes for that.
         /// </summary>
         /// <param name="appendAction">Action called when a character is to be appended into the arbitrary buffer.</param>
@@ -81,9 +84,9 @@ namespace BX.SJ
                 throw new ArgumentNullException(nameof(appendAction));
             }
 
-            // Span -> Span copying is much faster as it's just a
-            // simple tight loop of the range + the appendable content as opposed to bunch of branching.
-            // If it's only escapes, perf is identical to the char by char copy.
+            // Span -> Span copying is much faster as it's just a simple tight loop
+            // of the range + the appendable content as opposed to bunch of branching in between.
+            // If it's only escapes, perf should be identical to the char by char copy.
             int start = 0;
             int count = 0;
             Span<char> appendable = stackalloc char[6];
@@ -105,7 +108,7 @@ namespace BX.SJ
                         default:
                             if (i > start)
                             {
-                                appendAction(self, content.Slice(start, i));
+                                appendAction(self, content.Slice(start, i - start));
                                 count += i - start;
                             }
                             start = i + 1;
@@ -119,7 +122,7 @@ namespace BX.SJ
                         case EscapeTableAction.Self:
                             if (i > start)
                             {
-                                appendAction(self, content.Slice(start, i));
+                                appendAction(self, content.Slice(start, i - start));
                                 count += i - start;
                             }
                             start = i + 1;
@@ -133,7 +136,7 @@ namespace BX.SJ
                         case EscapeTableAction.Hex:
                             if (i > start)
                             {
-                                appendAction(self, content.Slice(start, i));
+                                appendAction(self, content.Slice(start, i - start));
                                 count += i - start;
                             }
                             start = i + 1;
@@ -151,7 +154,7 @@ namespace BX.SJ
                 {
                     if (i > start)
                     {
-                        appendAction(self, content.Slice(start, i));
+                        appendAction(self, content.Slice(start, i - start));
                         count += i - start;
                     }
                     start = i + 1;
@@ -169,7 +172,7 @@ namespace BX.SJ
             // Any other slice
             if (i > start)
             {
-                appendAction(self, content.Slice(start, i));
+                appendAction(self, content.Slice(start, i - start));
                 count += i - start;
             }
 
@@ -214,6 +217,7 @@ namespace BX.SJ
                 char cur = content[i];
                 if (cur == '\\')
                 {
+                    int until = i;
                     if (++i >= content.Length)
                     {
                         if (!allowInvalidEscapes) throw new ArgumentException("Invalid escape sequence, expected a control character at the end.", nameof(content));
@@ -223,13 +227,11 @@ namespace BX.SJ
                         cur = content[i];
                     }
 
-                    if (start > i)
+                    if (until > start)
                     {
-                        appendAction(self, content.Slice(start, i));
-                        count += i - start;
+                        appendAction(self, content.Slice(start, until - start));
+                        count += until - start;
                     }
-                    start = i + 1;
-
                     switch (cur)
                     {
                         case '"':
@@ -300,15 +302,16 @@ namespace BX.SJ
                             ueChars[0] = cur;
                             break;
                     }
+                    start = i + 1;
 
                     appendAction(self, ueChars);
                     count++;
                 }
             }
 
-            if (start > i)
+            if (i > start)
             {
-                appendAction(self, content.Slice(start, i));
+                appendAction(self, content.Slice(start, i - start));
                 count += i - start;
             }
 

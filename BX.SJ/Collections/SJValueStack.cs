@@ -398,8 +398,6 @@ namespace BX.SJ.Collections
         public readonly IEnumerator<T> GetEnumerator()
         {
             // Treat GetEnumerator as a snapshot (no version, count is constant, only _stack_ has bound checks.)
-            // Captured locals aren't by-ref to this as the enumerator is essentially a 
-            // As an extra measure, could just use the indexer with a reference to the struct from a heap resource..
             for (int i = 0; i < _count; i++)
             {
                 yield return _stack[i].value;

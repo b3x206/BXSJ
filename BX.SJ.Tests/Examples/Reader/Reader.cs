@@ -18,10 +18,11 @@ namespace BX.SJ.Tests.Examples
             for (int i = 0; i < emptyDatas.Length; i++)
             {
                 var data = emptyDatas[i];
-                var reader1 = new SJReader(new SJStringReader(data))
+                var reader1 = new SJReader()
                 {
                     ThrowOnError = false
                 };
+                reader1.SetData(data);
 
                 reader1.Read();
                 Console.WriteLine($"Error for '{data}' : {reader1.Error}");
@@ -33,7 +34,7 @@ namespace BX.SJ.Tests.Examples
             for (int i = 0; i < datas.Length; i++)
             {
                 var data = datas[i];
-                var reader1 = new SJReader(new SJStringReader(data));
+                var reader1 = new SJReader().SetData(data);
 
                 SJReader.Value value = reader1.Read();
                 Console.WriteLine($"type : {value.i.type}, data : {new string(value.Slice())}");
@@ -41,8 +42,7 @@ namespace BX.SJ.Tests.Examples
 
             // Arrays and strings can be iterated as shown
             const string arrayData = "[1, 2, 3, 4, 5, 6]";
-            var readerData = new SJStringReader(arrayData);
-            var reader = new SJReader(readerData);
+            var reader = new SJReader().SetData(arrayData);
             // This captures the root value. If there are multiple (can happen with non-standard ext)
             // It is ALWAYS SUGGESTED to use a for loop and read like this to skip other values:
             for (SJReader.Value root1 = reader.Read(); !reader.S.ended; root1 = reader.Read())
@@ -58,7 +58,7 @@ namespace BX.SJ.Tests.Examples
             // even though those are two different objects. Assigning different data (ReferenceEquals) will
             // So be careful if you are using interned strings.
             // It is best to Reset the reader manually if you are using such strings.
-            readerData.Data = objectData;
+            reader.SetData(objectData);
             // Get a new root value to read. Since we know that this string does not have other roots, this can be done.
             // This isn't really recommended unless your input is constant or trusted.
             // (otherwise IterateObject will silently return false)

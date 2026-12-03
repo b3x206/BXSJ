@@ -51,10 +51,14 @@ namespace BX.SJ
             return chars[index];
         }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NextNonWhiteSpace(this ReadOnlySpan<char> chars, ref int i)
+        internal static bool NextNonWhiteSpace(this ReadOnlySpan<char> chars, ref int i, int maxStride)
         {
-            while (i < chars.Length && char.IsWhiteSpace(chars[i++])) ;
-            return i < chars.Length;
+            int c = 0;
+            while (
+                (maxStride <= 0 || c++ < maxStride) &&
+                i < chars.Length && char.IsWhiteSpace(chars[i++])
+            ) ;
+            return (maxStride <= 0 || c < maxStride) && i < chars.Length;
         }
     }
 }

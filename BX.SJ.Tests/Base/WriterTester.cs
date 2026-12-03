@@ -499,11 +499,7 @@ public static class WriterTester
             foreach (var newlineAfterMl in new[] { true, false })
             {
                 writer.Write(v, ws: ws);
-                if (!writer.Data.CanRead)
-                {
-                    Assert.Inconclusive($"[!] Cannot TestRootWith on writer type '{writer.GetType().AssemblyQualifiedName}' as data can't be read. Comparison expected was for string : '{s}'");
-                }
-                Assert.AreEqual(s, writer.Data.ReadWritten());
+                Assert.AreEqual(s, writer.ReadData());
                 WriteMustFailAfter(writer);
                 writer.Reset();
             }
@@ -561,13 +557,9 @@ public static class WriterTester
                 writer.Write(v, ws: ws);
                 writer.WriteComment(C2, Pad, newlineImmediately: nl);
                 writer.WriteCommentLine(C3, Pad);
-                if (!writer.Data.CanRead)
-                {
-                    Assert.Inconclusive($"[!] Cannot TestRootWith on writer type '{writer.GetType().AssemblyQualifiedName}' as data can't be read. Comparison expected was for string : '{s}'");
-                }
 
                 // Depth=0 writes now work like "pretty print", if printing line.
-                Assert.AreEqual($"//{Pad}{C1}\n{s}\n/*{Pad}{C2}{Pad}*/{(writer.indentSize > 0 ? "\n" : "")}//{Pad}{C3}", writer.Data.ReadWritten());
+                Assert.AreEqual($"//{Pad}{C1}\n{s}\n/*{Pad}{C2}{Pad}*/{(writer.indentSize > 0 ? "\n" : "")}//{Pad}{C3}", writer.ReadData());
                 WriteMustFailAfter(writer);
                 writer.Reset();
             }

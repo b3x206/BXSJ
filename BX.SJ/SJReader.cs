@@ -58,7 +58,7 @@ namespace BX.SJ
     /// <summary>
     /// Class for Json compatible BXSJ readers.
     /// </summary>
-    public sealed class SJReader : IDisposable
+    public sealed class SJReader
     {
         /// <summary>
         /// Exception thrown on an error case related to the BXSJ reader.
@@ -106,7 +106,74 @@ namespace BX.SJ
             /// </summary>
             public ushort depth;
 
-            public readonly Value ToValue(ReadOnlySpan<char> c) => new Value(c) { i = this };
+            public readonly Value ToValue(ReadOnlySpan<char> c) => new Value(c, null) { i = this };
+            public readonly Value ToValue(SJReadOnlyBuffer b)
+            {
+                if (!b.IsValid) throw new ArgumentNullException(nameof(b));
+                return new Value(b.Data, b) { i = this };
+            }
+            public readonly BufferValue ToBufferValue(SJReadOnlyBuffer b)
+            {
+                if (!b.IsValid) throw new ArgumentNullException(nameof(b));
+                return new BufferValue(b) { i = this };
+            }
+        }
+        /// <summary>
+        /// Result from Read that can be stored in heap.
+        /// <br>Use <see cref="Value.ToBufferValue"/> to convert it into one.
+        /// That can be only done with <see cref="Value"/>s with a valid buffer assigned.</br>
+        /// <br></br>
+        /// </summary>
+        public struct BufferValue
+        {
+            private readonly SJReadOnlyBuffer buffer;
+            public ValueInfo i;
+
+            public BufferValue(SJReadOnlyBuffer buffer)
+            {
+                this.buffer = buffer;
+                i = default;
+                i.type = i.prevType = SJType.Error;
+                i.variant = SJTypeVariant.None;
+            }
+
+            public readonly int Length
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => i.end - i.start;
+            }
+
+            public readonly bool TrySlice(out ReadOnlySpan<char> s)
+            {
+                s = default;
+                if (Length < 0 || Length > buffer.Length) return false;
+                s = buffer.Slice(i.start, Length);
+                return true;
+            }
+            public readonly ReadOnlySpan<char> TrySlice(ReadOnlySpan<char> fallback)
+            {
+                if (Length < 0 || Length > buffer.Length) return fallback;
+                return buffer.Slice(i.start, Length);
+            }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public readonly ReadOnlySpan<char> TrySlice() => TrySlice(fallback: i.type.ToString());
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public readonly ReadOnlySpan<char> Slice()
+            {
+                if (Length < 0) throw new InvalidOperationException($"Slicing negative sized entries (type {i.type}) are not supported.");
+                return buffer.Slice(i.start, Length);
+            }
+
+            public readonly Value ToValue()
+            {
+                return i.ToValue(buffer);
+            }
+            public static explicit operator Value(BufferValue v) => v.ToValue();
+
+            public override readonly string ToString()
+            {
+                return $"[SJReader.BufferValue] type:{i.type}, start:{i.start}, end:{i.end}, depth:{i.depth}";
+            }
         }
         /// <summary>
         /// Intermediate value result from <see cref="Read"/>.
@@ -115,11 +182,13 @@ namespace BX.SJ
         {
             // <= 32 bytes
             private readonly ReadOnlySpan<char> data;
+            private readonly SJReadOnlyBuffer buffer;
             public ValueInfo i;
 
-            public Value(ReadOnlySpan<char> data)
+            public Value(ReadOnlySpan<char> data, SJReadOnlyBuffer buffer)
             {
                 this.data = data;
+                this.buffer = buffer;
                 i = default;
                 i.type = i.prevType = SJType.Error;
                 i.variant = SJTypeVariant.None;
@@ -127,6 +196,7 @@ namespace BX.SJ
             private Value(SJType stubType)
             {
                 data = default;
+                buffer = null;
                 i = default;
                 i.type = i.prevType = stubType;
                 i.variant = SJTypeVariant.None;
@@ -162,6 +232,14 @@ namespace BX.SJ
                 if (Length < 0) throw new InvalidOperationException($"Slicing negative sized entries (type {i.type}) are not supported.");
                 return data.Slice(i.start, Length);
             }
+
+            public readonly bool HasBuffer => !buffer.IsValid;
+            public readonly BufferValue ToBufferValue()
+            {
+                if (!HasBuffer) throw new InvalidOperationException("This is likely a Span-only SJReader value, which cannot be moved to heap beside copying.");
+                return i.ToBufferValue(buffer);
+            }
+            public static explicit operator BufferValue(Value v) => v.ToBufferValue();
 
             public override readonly string ToString()
             {
@@ -256,7 +334,7 @@ namespace BX.SJ
         public ushort maxDepth = SJConstants.MaxDepth;
         /// <summary>
         /// Maximum amount of stackable state.
-        /// <br>Set to 0 &gt;= to set as infinite.</br>
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
         /// </summary>
         public int maxStateCount
         {
@@ -265,12 +343,24 @@ namespace BX.SJ
         }
         /// <summary>
         /// Maximum string literal, type and number length. Applies to all string literals and type literals.
-        /// <br>Set to 0 &gt;= to set as infinite.</br>
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
+        /// <br>In some cases, whitespace isn't counted.</br>
         /// </summary>
         public int maxDataLength = 0;
         /// <summary>
+        /// Maximum comment length. (Comments <i>are</i> captured, after all)
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
+        /// </summary>
+        public int maxCommentLength = 0;
+        /// <summary>
+        /// Maximum consecutive whitespace allowed
+        /// (If for example your input tries to have too many whitespace)
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
+        /// </summary>
+        public int maxConsecutiveWhitespace = 0;
+        /// <summary>
         /// Maximum entry count within an object or array.
-        /// <br>Set to 0 &gt;= to set as infinite.</br>
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
         /// </summary>
         public int maxEntryCount = 0;
         /// <summary>
@@ -329,23 +419,20 @@ namespace BX.SJ
 
         private SJReadOnlyBuffer _buffer;
         private int _lastBufferVersion;
-        // Memory<char> is essentially memory with borrowing / ownership / lifetime
-        // There isn't much need to do this, as the memory region given to the
-        // reader may be disposed and that can cause a problem..
-        // (Sort of the same deal for pooled chars. So perhaps do the buffer management
-        // here and only support types that can be implicitly converted)
         public SJReader SetData(SJReadOnlyBuffer buffer)
         {
-            if (ReferenceEquals(_buffer, buffer)) return this;
+            // Exact buffers may never equal each other (especially in a reference context)
+            // Use Equals instead.
+            if (_buffer.Equals(buffer)) return this;
 
             _buffer = buffer;
-            _lastBufferVersion = buffer?.Version ?? 0;
+            _lastBufferVersion = buffer.Version;
             Reset();
             return this;
         }
         private bool GetBuffer(out ReadOnlySpan<char> r, bool setError = true)
         {
-            if (_buffer != null)
+            if (_buffer.IsValid)
             {
                 // Check if dirty
                 if (_lastBufferVersion != _buffer.Version)
@@ -365,7 +452,6 @@ namespace BX.SJ
 
         // - state
         public State S;
-        private bool disposedValue;
         /// <summary>
         /// The error string detailing why the reader failed.
         /// </summary>
@@ -403,10 +489,6 @@ namespace BX.SJ
         public void ThrowError()
         {
             throw new ReaderException(this);
-        }
-        private void CheckDisposed()
-        {
-            if (disposedValue) throw new InvalidOperationException("Attempt to use a disposed SJReader.");
         }
 
         /// <summary>
@@ -487,16 +569,18 @@ namespace BX.SJ
         }
         private int GetStringLiteralRange(ReadOnlySpan<char> data)
         {
+#if DEBUG
             if (data.At(S.current) != '"') return WithError(-1, "Called ValidateStringLiteral without reaching '\"'");
+#endif
             // Disallowed chars are any control chars (specifically newlines) and '"'.
             bool escaped = false;
 
             int l = 0;
             while (true)
             {
-                if (maxDataLength <= 0 || ++l > maxDataLength)
+                if (maxDataLength > 0 && ++l > maxDataLength)
                 {
-                    return WithError(-1, "Exceeded data length limit per entry.");
+                    return WithError(-1, "Exceeded data length limit per value.");
                 }
 
                 if (++S.current >= data.Length)
@@ -534,11 +618,17 @@ namespace BX.SJ
         {
             char ch = data.At(S.current);
             variant = SJTypeVariant.None;
-            if (ch != '-' && !char.IsDigit(ch)) return WithError(-1, "A");
-
+#if DEBUG
+            if (ch != '-' && !char.IsDigit(ch)) return WithError(-1, "Called ValidateStringLiteral without reaching digit or '-'.");
+#endif
             bool first = true;
-            for (; S.current < data.Length; ch = data.AtUpper(S.current++), first = false)
+            for (int l = 0; S.current < data.Length; ch = data.AtUpper(S.current++), first = false)
             {
+                if (maxDataLength > 0 && ++l > maxDataLength)
+                {
+                    return WithError(-1, "Exceeded data length limit per value.");
+                }
+
                 if (!IsNumberContinuation(ch, out var foundOn))
                 {
                     break;
@@ -588,7 +678,9 @@ namespace BX.SJ
             variant = SJTypeVariant.None;
 
             // (/*|//)
+#if DEBUG
             if (data.At(S.current) != '/') return WithError((-1, -1), "Called GetCommentRange without reaching '/'");
+#endif
             if (++S.current >= data.Length) return WithError((-1, -1), "Unexpected EOF, expected '/ or *' to start a comment");
 
             char ch = data[S.current];
@@ -689,14 +781,16 @@ namespace BX.SJ
             int start; int end;
             variant = SJTypeVariant.None;
 
+#if DEBUG
             if (data.At(S.current) != '(') return WithError((-1, -1), "Called GetTypeRange without reaching '('");
+#endif
             S.current++;
 
             // Skip whitespace
             // Note : Whitespace is limited to non-unicode ones.
             // .. Though there are probably multi byte whitespace.
             // Eh. This isn't too important, we aren't iterating rune / code points.
-            data.NextNonWhiteSpace(ref S.current);
+            data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace);
 
             // Check for string literal starting with '"'
             if (data.AtUpper(S.current) == '"')
@@ -714,11 +808,15 @@ namespace BX.SJ
                 variant = SJTypeVariant.TypeLiteral;
                 if (S.current < data.Length) // needed, for doesn't check cond unless initial is executed
                 {
+                    int l = 0;
                     for (
                         char c = data[S.current];
                         IsTypeLiteralContinuation(c) && S.current < data.Length;
                         c = data[S.current++]
-                    ) ;
+                    )
+                    {
+                        if (maxDataLength > 0 && ++l > maxDataLength) return WithError((-1, -1), "Type literal exceeded maximum length");
+                    }
                 }
                 end = S.current;
 
@@ -729,7 +827,7 @@ namespace BX.SJ
             }
 
             // Skip whitespace
-            data.NextNonWhiteSpace(ref S.current);
+            data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace);
 
             // Must end with ')'
             if (data.AtUpper(S.current) != ')')
@@ -813,21 +911,34 @@ namespace BX.SJ
             return true;
         }
 
+        private bool doesUsesBuffer;
+        private readonly struct UsesBufferScope : IDisposable
+        {
+            private readonly SJReader r;
+            public UsesBufferScope(SJReader r)
+            {
+                this.r = r;
+                r.doesUsesBuffer = true;
+            }
+            public void Dispose() => r.doesUsesBuffer = false;
+        }
+        private UsesBufferScope UsesBuffer() => new UsesBufferScope(this);
         public Value Read()
         {
             if (!GetBuffer(out var chars)) return Value.Error();
-            return Read(chars);
+            using (UsesBuffer()) return Read(chars);
         }
         /// <summary>
         /// Top level reader for a single non-recursive lexable generic value.
         /// </summary>
+        /// <param name="data">The data to read from. If this is assigned,
+        /// there is assumed to be not a buffer. <b>If you are reading from a loaded heap buffer,
+        /// you should omit this parameter.</b></param>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
         public Value Read(ReadOnlySpan<char> data)
         {
-            CheckDisposed();
-
-            var result = new Value(data);
+            var result = new Value(data, doesUsesBuffer ? _buffer : null);
             S.ended = HasError;
         _Top:
             if (HasError)
@@ -875,7 +986,7 @@ namespace BX.SJ
                 // So return whether if we can move next or not alongside the positions moved.
                 // Note : This may cause whitespace only documents to be considered valid
                 //        This isn't a quirk I want, so count the amount of values captured.
-                if (!data.NextNonWhiteSpace(ref S.current))
+                if (!data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace))
                 {
                     goto _Top;
                 }
@@ -1110,7 +1221,7 @@ namespace BX.SJ
         public void DiscardUntil(int depth)
         {
             if (!GetBuffer(out var chars)) return;
-            DiscardUntil(chars, depth);
+            using (UsesBuffer()) DiscardUntil(chars, depth);
         }
 
         /// <summary>
@@ -1152,7 +1263,7 @@ namespace BX.SJ
         /// </summary>
         /// <remarks>
         /// <b>This skips any <see cref="SJType.Comment"/> or <see cref="SJType.Type"/> blocks. If you want to capture those 
-        /// while reading an array, use <see cref="IterateArrayEntries(Value, out Value)"/> instead.</b>
+        /// while reading an array, use <see cref="IterateArrayEntries(ReadOnlySpan{char}, Value, out Value)"/> instead.</b>
         /// </remarks>
         /// <returns>Whether if more data is available to read from <paramref name="value"/>.</returns>
         /// <exception cref="ReaderException"></exception>
@@ -1209,8 +1320,8 @@ namespace BX.SJ
         /// </summary>
         /// <remarks>
         /// <b>This skips any <see cref="SJType.Comment"/> or <see cref="SJType.Type"/> blocks. If you want to capture those 
-        /// while reading an object, use <see cref="IterateArrayEntries(Value, out Value)"/> instead.</b>
-        /// <br>Calling <see cref="IterateObject(Value, out Value, out Value)"/> with an existing key 
+        /// while reading an object, use <see cref="IterateArrayEntries(ReadOnlySpan{char}, Value, out Value)"/> instead.</b>
+        /// <br>Calling <see cref="IterateObject(ReadOnlySpan{char}, Value, out Value, out Value)"/> with an existing key 
         /// value will use that key value and poll for it's value, unless the value for that key was already read, 
         /// which in this case, this method will return the next key/value.
         /// Otherwise, this method will return the previous key/next unread value (if exists)</br>
@@ -1262,7 +1373,8 @@ namespace BX.SJ
         /// This does not include <paramref name="other"/> values.
         /// </param>
         /// <param name="v">Value to peek it's entry count.</param>
-        /// <param name="values">Count of values seen. If the <paramref name="v"/> type is <see cref="SJType.Object"/>, this is equal to the keys count.</param>
+        /// <param name="values">Count of values seen. If the <paramref name="v"/> type 
+        /// is <see cref="SJType.Object"/>, this is equal to the keys count.</param>
         /// <param name="other">Count of other entries (comments) seen.</param>
         /// <returns>
         /// Whether if the peek was successful.
@@ -1273,7 +1385,6 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public bool PeekEntryCount(ReadOnlySpan<char> data, Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
         {
-            CheckDisposed();
 
             switch (v.i.type)
             {
@@ -1293,7 +1404,7 @@ namespace BX.SJ
             {
                 DiscardUntil(data, v.i.depth);
                 Value innerValue = Read(data);
-                for (; innerValue.i.type != SJType.End; DiscardUntil(v.i.depth), innerValue = Read(data))
+                for (; innerValue.i.type != SJType.End; DiscardUntil(data, v.i.depth), innerValue = Read(data))
                 {
                     switch (innerValue.i.type)
                     {
@@ -1337,7 +1448,7 @@ namespace BX.SJ
                 result = default;
                 return false;
             }
-            return IterateArrayEntries(b, value, out result);
+            using (UsesBuffer()) return IterateArrayEntries(b, value, out result);
         }
         /// <inheritdoc cref="IterateArray(ReadOnlySpan{char}, Value, out Value)"/>
         public bool IterateArray(Value value, out Value result)
@@ -1347,7 +1458,7 @@ namespace BX.SJ
                 result = default;
                 return false;
             }
-            return IterateArrayEntries(b, value, out result);
+            using (UsesBuffer()) return IterateArrayEntries(b, value, out result);
         }
         /// <inheritdoc cref="IterateObjectEntries(ReadOnlySpan{char}, Value, out Value)"/>
         public bool IterateObjectEntries(Value value, out Value result)
@@ -1357,7 +1468,7 @@ namespace BX.SJ
                 result = default;
                 return false;
             }
-            return IterateObjectEntries(b, value, out result);
+            using (UsesBuffer()) return IterateObjectEntries(b, value, out result);
         }
         /// <inheritdoc cref="IterateObject(ReadOnlySpan{char}, Value, out Value, out Value)"/>
         public bool IterateObject(Value @object, out Value key, out Value value)
@@ -1367,7 +1478,7 @@ namespace BX.SJ
                 key = value = default;
                 return false;
             }
-            return IterateObject(b, @object, out key, out value);
+            using (UsesBuffer()) return IterateObject(b, @object, out key, out value);
         }
         /// <inheritdoc cref="PeekEntryCount(ReadOnlySpan{char}, Value, out int, out int, int, bool)"/>
         public bool PeekEntryCount(Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
@@ -1377,7 +1488,7 @@ namespace BX.SJ
                 values = other = default;
                 return false;
             }
-            return PeekEntryCount(b, v, out values, out other, expectCount, popStateEvenIfError);
+            using (UsesBuffer()) return PeekEntryCount(b, v, out values, out other, expectCount, popStateEvenIfError);
         }
 
         public static explicit operator bool(SJReader r) => !r.HasError;
@@ -1396,8 +1507,6 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public int PushState()
         {
-            CheckDisposed();
-
             var handle = _stateStack.Push(false);
             if (handle.IsStub) return -1;
 
@@ -1418,8 +1527,6 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public int PopState()
         {
-            CheckDisposed();
-
             if (_stateStack.Count <= 0) return -1;
             _stateStack.PopValue().CopyTo(ref S);
 
@@ -1443,7 +1550,6 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public void Reset()
         {
-            CheckDisposed();
             S.Reset();
             _stateStack.Clear();
         }
@@ -1451,27 +1557,6 @@ namespace BX.SJ
         public override string ToString()
         {
             return $"[SJReader] state=({S}), error={Error}";
-        }
-
-        private void Dispose(bool disposing)
-        {
-            if (!disposedValue)
-            {
-                if (disposing)
-                {
-                    // dispose managed state (managed objects)
-                }
-
-                S = default;
-                _stateStack = default;
-                disposedValue = true;
-            }
-        }
-        public void Dispose()
-        {
-            // Do not change this code. Put cleanup code in 'Dispose(bool disposing)' method
-            Dispose(disposing: true);
-            GC.SuppressFinalize(this);
         }
     }
 }

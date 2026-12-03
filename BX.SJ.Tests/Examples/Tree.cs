@@ -156,18 +156,18 @@ namespace BX.SJ.Tests.Examples
 
         public static string ToJSON(SJTree tree, int indentSize = 0)
         {
-            using var w = new SJWriter(new SJStringWriter())
+            using var w = new SJWriter()
             {
                 ThrowOnError = true,
                 indentSize = indentSize
-            };
+            }.SetData(SJBuffer.Pooled(512));
             return ToJSON(tree, w);
         }
 
         public static string ToJSON(SJTree tree, SJWriter writer)
         {
             WriteTo(tree, writer);
-            return writer.Data.ReadWritten() ?? "";
+            return writer.ReadData() ?? "";
         }
         public static void WriteTo(SJTree tree, SJWriter writer)
         {

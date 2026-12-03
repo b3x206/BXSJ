@@ -23,7 +23,9 @@ _(all tests pass, benchmarks are consistent, slightly worse or slightly improved
 * [ ] Exclusively use provided `Span<char>` buffer (better if stored in the heap or using a shared buffer..) for `SJWriter`.
   * [ ] If the `Span<char>` that is to be provided is a heap buffer, we can use `SetData` or a generic heap resource that is Span-like (`Memory<char>`, but that has low performance and could be non-contiguous).
   * [ ] OR Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..
-
+* [ ] Unit tests for
+  * [ ] `SJBuffer` / `SJReadOnlyBuffer`
+  * [ ] Span writing
 ## Examples
 
 ### Reader
@@ -110,7 +112,7 @@ using (writer.Object())
 // Now deserialize it
 position = Vector3.Zero;
 
-string data = writer.Data.ReadWritten();
+string data = writer.ReadWritten();
 var reader = new SJReader(new SJStringReader(data));
 position = ReadVector3(reader, reader.Read());
 
@@ -118,3 +120,23 @@ position = ReadVector3(reader, reader.Read());
 Console.WriteLine($"Saved Position : {data}, Read Position : {position}, Equals : {initialPosition == position}");
 ```
 
+<!--
+## Migration 2.x -> 3.x
+Note: 3.x simplifies and makes the library less extensible.
+If extensibility is required, it is recommended to update to 2.1.0 instead. (will be RC and may have API breakage, I will try to fix those)
+> (which also adds types, and some 3.x changes are reverted)
+
+1. Classes are no longer extensible. This means you cannot inherit `SJReader`, `SJWriter` or any of `SJBuffer`.
+2. All data is read through either `ReadOnlySpan<char>` `SJReadOnlyBuffer`. You must initialize your data like this:
+```cs
+var reader = new SJStringReader(@"[1, 2, 3]");     // ❌
+var reader = new SJReader().SetData(@"[1, 2, 3]"); // ✅
+```
+3. All data is written to `SJSpanWriter` (`Span<char>`) or `SJBuffer`. You must initialize your data like this:
+```cs
+// It is recommended to reuse the buffer.
+// By default, SJWriter won't reserve a buffer. You can use ArrayPool buffer like this:
+using var writer = new SJWriter().SetData(SJBuffer.Pooled());
+```
+4. 3.x has a MIT license, compared to 2.x's unlicense.
+-->
