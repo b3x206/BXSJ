@@ -418,6 +418,7 @@ namespace BX.SJ
         }
 
         private SJReadOnlyBuffer _buffer;
+        public SJReadOnlyBuffer DataBuffer => _buffer;
         private int _lastBufferVersion;
         public SJReader SetData(SJReadOnlyBuffer buffer)
         {

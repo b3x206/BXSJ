@@ -98,7 +98,7 @@ public sealed class WriterUnitTests
         writer.WriteString(TestData.DataEmojiSpam);
 
         // Buffered writers must truncate and write this correctly
-        Assert.AreEqual(writer.ReadData(), $"\"{TestData.DataEmojiSpam}\"");
+        Assert.AreEqual(new string(writer.ReadData()), $"\"{TestData.DataEmojiSpam}\"");
     }
 
     // Invalid Write

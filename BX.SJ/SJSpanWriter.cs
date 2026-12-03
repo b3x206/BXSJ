@@ -26,6 +26,7 @@ namespace BX.SJ
         private char[] _arrayToReturnToPool;
         private Span<char> _chars;
         private int _pos;
+        internal readonly Span<char> Chars => _chars; // Used for the fastpath of SJEscape.Escape
 
         public SJSpanWriter(Span<char> initialBuffer)
         {
@@ -160,6 +161,7 @@ namespace BX.SJ
             }
         }
 
+        internal void Append(SJEscape.SpanWrapper w) => Append(w.span);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Append(string s)
         {

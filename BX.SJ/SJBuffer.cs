@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Buffers;
+using System.ComponentModel;
 using System.Text;
 
 namespace BX.SJ
@@ -74,7 +75,13 @@ namespace BX.SJ
 
         private readonly bool pooledSbCache;
         private bool invalidSbCache = true;
-        private StringBuilder sb;           // ?? : Could be exposed for dumping, newer .NET can iterate chunks
+        private StringBuilder sb;
+        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        public StringBuilder SB => type switch
+        {
+            Type.StringBuilder => sb,
+            _ => null
+        };
 
         private bool disposed;
         public bool Sliceable => type switch
@@ -371,7 +378,7 @@ namespace BX.SJ
 
             unchecked { Version++; }
         }
-        public Span<char> ReserveSlice(int size)
+        public Span<char> AppendSpan(int size)
         {
             CheckDisposed();
 

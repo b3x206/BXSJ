@@ -5,12 +5,12 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using static BX.SJ.SJReader;
+
+// I think I will let go of the SpanWriter. It's more trouble than it's worth.
 
 namespace BX.SJ
 {
-    /// <summary>
-    /// Base class for <i>most</i> Json-compatible writers.
-    /// </summary>
     /// <remarks>
     /// * Can write incompatible Json if not careful. This can be checked through <see cref="S"/> 
     /// or by validating against a strict <see cref="SJReader"/>.
@@ -109,6 +109,7 @@ namespace BX.SJ
             /// </summary>
             public bool ended;
 
+            public bool WrittenToStack { get; private set; }
             public bool WrittenComment { get; private set; }
             public bool WrittenType { get; private set; }
             public bool WrittenCustomKey { get; private set; }
@@ -128,6 +129,7 @@ namespace BX.SJ
                 stack.CopyTo(ref s.stack);
             }
 
+            internal void MarkWrittenToStack() => WrittenToStack = true;
             public void MarkWrittenComment() => WrittenComment = true;
             public void MarkWrittenCustomKey() => WrittenCustomKey = true;
             public void MarkWrittenCustomValue() => WrittenCustomValue = true;
@@ -142,7 +144,7 @@ namespace BX.SJ
                 ended = false;
                 count = 0;
                 _error = null;
-                WrittenComment = WrittenCustomKey = WrittenCustomValue = WrittenType = WrittenTrailingComma = false;
+                WrittenToStack = WrittenComment = WrittenCustomKey = WrittenCustomValue = WrittenType = WrittenTrailingComma = false;
             }
 
             public override readonly string ToString()
@@ -151,17 +153,16 @@ namespace BX.SJ
             }
         }
 
-        public readonly ref struct ObjectScope
+        // These will write to the already existing span writer..
+        public readonly struct ObjectScope
         {
-            private readonly SJSpanWriter sw;
+            public readonly bool success;
             private readonly SJWriter writer;
-            private readonly bool success;
 
-            internal ObjectScope(SJWriter writer, in SJSpanWriter sw)
+            public ObjectScope(SJWriter writer)
             {
                 this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
-                this.sw = sw;
-                writer.BeginObject(sw);
+                writer.BeginObject();
                 success = !writer.HasError;
             }
 
@@ -169,21 +170,19 @@ namespace BX.SJ
             {
                 if (success)
                 {
-                    writer.EndObject(sw);
+                    writer.EndObject();
                 }
             }
         }
-        public readonly ref struct ArrayScope
+        public readonly struct ArrayScope
         {
-            private readonly SJSpanWriter sw;
+            public readonly bool success;
             private readonly SJWriter writer;
-            private readonly bool success;
 
-            internal ArrayScope(SJWriter writer, in SJSpanWriter sw)
+            internal ArrayScope(SJWriter writer)
             {
                 this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
-                this.sw = sw;
-                writer.BeginArray(sw);
+                writer.BeginArray();
                 success = !writer.HasError;
             }
 
@@ -191,7 +190,7 @@ namespace BX.SJ
             {
                 if (success)
                 {
-                    writer.EndArray(sw);
+                    writer.EndArray();
                 }
             }
         }
@@ -263,6 +262,7 @@ namespace BX.SJ
         }
 
         private SJBuffer _buffer;
+        public SJBuffer DataBuffer => _buffer;
         public SJWriter SetData(SJBuffer buffer)
         {
             if (ReferenceEquals(_buffer, buffer)) return this;
@@ -276,16 +276,36 @@ namespace BX.SJ
         // but you need pointers + unsafe + IDisposable, so that it's used.
         // Though this would make this very unsafe, especially when doing multithreading or if scope isn't disposed.
         // https://stackoverflow.com/q/75268905 yeah no, bad idea, just parametermaxx.
-        private bool Append(char c, in SJSpanWriter w)
+        private bool Append(char c, ref SJSpanWriter w)
         {
             if (!w.IsEmptyCapacity)
             {
+                switch (S.count)
+                {
+                    case 0:
+                        S.MarkWrittenToStack();
+                        break;
+                    default:
+                        if (!S.WrittenToStack)
+                        {
+                            Error = "Attempt to write into a SJSpanWriter after writing to heap resource.";
+                            return false;
+                        }
+                        break;
+                }
+
                 w.Append(c);
                 S.count++;
                 return true;
             }
             else if (_buffer != null)
             {
+                if (S.count != 0 && S.WrittenToStack)
+                {
+                    Error = "Attempt to write into a heap buffer after writing to stack resource.";
+                    return false;
+                }
+
                 _buffer.Append(c);
                 S.count++;
                 return true;
@@ -296,18 +316,39 @@ namespace BX.SJ
                 return false;
             }
         }
-        private bool Append(ReadOnlySpan<char> c, in SJSpanWriter w)
+        private bool Append(ReadOnlySpan<char> c, ref SJSpanWriter w)
         {
+            int l = c.Length;
             if (!w.IsEmptyCapacity)
             {
-                w.Append(c);
-                S.count += c.Length;
+                switch (S.count)
+                {
+                    case 0:
+                        S.MarkWrittenToStack();
+                        break;
+                    default:
+                        if (!S.WrittenToStack)
+                        {
+                            Error = "Attempt to write into a SJSpanWriter after writing to heap resource.";
+                            return false;
+                        }
+                        break;
+                }
+
+                c.CopyTo(w.AppendSpan(l));
+                S.count += l;
                 return true;
             }
             else if (_buffer != null)
             {
+                if (S.count != 0 && S.WrittenToStack)
+                {
+                    Error = "Attempt to write into a heap buffer after writing to stack resource.";
+                    return false;
+                }
+
                 _buffer.Append(c);
-                S.count += c.Length;
+                S.count += l;
                 return true;
             }
             else
@@ -317,17 +358,12 @@ namespace BX.SJ
             }
         }
 
-        public string ReadData()
-        {
-            if (_buffer is null) return string.Empty;
-            return new string(_buffer.Data);
-        }
-        public ReadOnlySpan<char> ReadSpanData()
+        public ReadOnlySpan<char> ReadData()
         {
             if (_buffer is null) return ReadOnlySpan<char>.Empty;
             return _buffer.Data;
         }
-        public bool ReadSpanData(Span<char> data)
+        public bool ReadDataInto(Span<char> data)
         {
             if (_buffer is null) return false;
             return _buffer.TryCopyTo(data);
@@ -370,7 +406,7 @@ namespace BX.SJ
         // To avoid using ArrayPool, which is maybe slower in case of small heap buffers.
         // Though resizing will allocate garbage and I will add a fallback.
         private const int LikelyMaxIntFormatSize = 66; // prefix + binary
-        private char[] _formatBuffer;
+        private char[] _formatBuffer = new char[LikelyMaxIntFormatSize];
         /// <summary>
         /// Returns the <see cref="_formatBuffer"/> as <paramref name="chars"/>.
         /// If <see cref="maxFormatBufferSize"/> is exceeded, returns from <see cref="ArrayPool{T}.Shared"/>.
@@ -448,42 +484,32 @@ namespace BX.SJ
         }
 
         // The base writers
-        private void WriteIndent(int depth, SJSpanWriter w)
+        private void WriteIndent(int depth, ref SJSpanWriter w)
         {
             if (depth <= 0 || indentSize <= 0)
             {
                 return;
             }
 
-            Span<char> indent = indentSize <= 32 ? stackalloc char[indentSize] : Span<char>.Empty;
-            if (indent.IsEmpty)
+            Span<char> indent = default; // We can't stackalloc char, it is essentially not allowed
+            char[] rented = null;
+            try
             {
-                char[] rented = null;
-                try
-                {
-                    GetFormatBuffer(ref indent, out rented, indentSize);
-                    indent.Fill(' ');
-                    for (int i = 0; i < depth; i++)
-                    {
-                        Append(indent, w);
-                    }
-                }
-                finally
-                {
-                    // Indent array is returned, which could be "used after free".
-                    if (!(rented is null)) ArrayPool<char>.Shared.Return(rented);
-                }
-            }
-            else
-            {
+                GetFormatBuffer(ref indent, out rented, indentSize);
                 indent.Fill(' ');
+
                 for (int i = 0; i < depth; i++)
                 {
-                    Append(indent, w);
+                    Append(indent, ref w);
                 }
             }
+            finally
+            {
+                // Indent array is returned, which could be "used after free".
+                if (!(rented is null)) ArrayPool<char>.Shared.Return(rented);
+            }
         }
-        private void AppendEscaped(ReadOnlySpan<char> data, bool asciiOnly, in SJSpanWriter w)
+        private void AppendEscaped(ReadOnlySpan<char> data, bool asciiOnly, ref SJSpanWriter w)
         {
             // Faster to use the static overload.
             // If there exists a SpanWriter, that must be pinned and be written into which is unsafe.
@@ -492,35 +518,37 @@ namespace BX.SJ
             {
                 // "allows ref struct" would have saved us here.
                 // current SJEscape will do copypasta, after testing the escape code.
-                throw new NotImplementedException();
-                // SJEscape.Escape(w, (w, c) => w.Append(c), data, asciiOnly);
+                SJEscape.Escape(ref w, data, asciiOnly);
             }
             else
             {
                 SJEscape.Escape(this, AppendToBuffer, data, asciiOnly);
             }
 
-            static void AppendToBuffer(SJWriter sw, ReadOnlySpan<char> c) =>
-                sw.Append(c, default);
+            static void AppendToBuffer(SJWriter sw, ReadOnlySpan<char> c)
+            {
+                SJSpanWriter _ = default;
+                sw.Append(c, ref _);
+            }
         }
-        private void PrepareFormat(in SJSpanWriter w)
+        private void PrepareFormat(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (s.fmtExpect == FormatExpect.None) return;
             if (indentSize <= 0)
             {
                 // On zero depth, newlines are allowed again for "single line comment" related reasons.
-                if (S.depth <= 0 && (s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n', w); }
+                if (S.depth <= 0 && (s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n', ref w); }
                 s.fmtExpect = FormatExpect.None;
                 return;
             }
 
-            if ((s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n', w); }
-            if ((s.fmtExpect & FormatExpect.Indent) == FormatExpect.Indent) { WriteIndent(S.depth, w); }
+            if ((s.fmtExpect & FormatExpect.Newline) == FormatExpect.Newline) { Append('\n', ref w); }
+            if ((s.fmtExpect & FormatExpect.Indent) == FormatExpect.Indent) { WriteIndent(S.depth, ref w); }
 
             s.fmtExpect = FormatExpect.None;
         }
-        private void PrepareValue(in SJSpanWriter w)
+        private void PrepareValue(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (s.ended)
@@ -534,7 +562,7 @@ namespace BX.SJ
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma && top.index > 0)
                 {
-                    Append(',', w);
+                    Append(',', ref w);
                     s.expect &= ~Expect.Comma;
                 }
 
@@ -546,46 +574,46 @@ namespace BX.SJ
             }
 
             // Do this regardless of depth now
-            PrepareFormat(w);
+            PrepareFormat(ref w);
         }
-        private void PrepareCommentValue(bool expectValue, in SJSpanWriter w)
+        private void PrepareCommentValue(bool expectValue, ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (expectValue && s.depth > 0)
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma)
                 {
-                    Append(',', w);
+                    Append(',', ref w);
 
                     s.expect &= ~Expect.Comma;
                 }
             }
 
-            PrepareFormat(w);
+            PrepareFormat(ref w);
         }
-        private void PrepareType(in SJSpanWriter w)
+        private void PrepareType(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (s.depth > 0)
             {
                 if ((s.expect & Expect.Comma) == Expect.Comma)
                 {
-                    Append(',', w);
+                    Append(',', ref w);
 
                     s.expect &= ~Expect.Comma;
                 }
             }
 
             // Needed regardless as format is "postfix" to the previous value.
-            PrepareFormat(w);
+            PrepareFormat(ref w);
         }
-        private void PrepareEndValue(int prevIndex, in SJSpanWriter w)
+        private void PrepareEndValue(int prevIndex, ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (indentSize > 0 && prevIndex > 0)
             {
-                Append('\n', w);
-                WriteIndent(s.depth, w);
+                Append('\n', ref w);
+                WriteIndent(s.depth, ref w);
                 s.fmtExpect = FormatExpect.None;
             }
         }
@@ -707,8 +735,8 @@ namespace BX.SJ
         }
         public delegate bool TryFormatHandler<in T>(T number, Span<char> dest, ReadOnlySpan<char> format, out int charsWritten);
         private SJWriter WriteFormattedNumber<T>(
-            WriteTarget target, T number, ReadOnlySpan<char> format, ReadOnlySpan<char> prefix, TryFormatHandler<T> tryFormat,
-            bool checkEnded = true, in SJSpanWriter w = default
+            ref SJSpanWriter w, WriteTarget target, T number, ReadOnlySpan<char> format,
+            ReadOnlySpan<char> prefix, TryFormatHandler<T> tryFormat, bool checkEnded = true
         )
         {
             if (!CheckState()) return Self();
@@ -753,10 +781,12 @@ namespace BX.SJ
                 CleanupCharacters(ref data, ", ");
                 return target switch
                 {
-                    WriteTarget.Key => WriteLiteralKey(data, stringify: false, w: w),
-                    WriteTarget.Comment => WriteComment(data, w: w),
-                    WriteTarget.Type => WriteType(data, stringify: false, w: w),
-                    _ => WriteLiteralValue(data, w: w),
+                    // How unfortunate..
+                    // There is the workaround of "move initial data to heap" but that's slow.
+                    WriteTarget.Key     /**/ => WriteLiteralKey(ref w, data, stringify: false),
+                    WriteTarget.Comment /**/ => WriteComment(ref w, data),
+                    WriteTarget.Type    /**/ => WriteType(ref w, data, stringify: false),
+                    _                   /**/ => WriteLiteralValue(ref w, data, stringify: false),
                 };
             }
             finally
@@ -765,14 +795,14 @@ namespace BX.SJ
             }
         }
 
-        public SJWriter BeginObject(in SJSpanWriter w = default)
+        public SJWriter BeginObject(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (!CheckWritableState()) return Self();
             if ((s.expect & Expect.Key) == Expect.Key) return Self("Expected writing object key");
 
-            PrepareValue(w);
-            Append('{', w);
+            PrepareValue(ref w);
+            Append('{', ref w);
 
             s.stack.Push(SJType.Object);
 
@@ -781,7 +811,7 @@ namespace BX.SJ
 
             return Self();
         }
-        public SJWriter EndObject(in SJSpanWriter w = default)
+        public SJWriter EndObject(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (!CheckWritableState())                         /**/ return Self();
@@ -822,21 +852,21 @@ namespace BX.SJ
                 if (top.index > 0) s.expect |= Expect.Comma;
             }
 
-            PrepareEndValue(prevIndex, w);
+            PrepareEndValue(prevIndex, ref w);
             s.fmtExpect = FormatExpect.NewlineIndent;
 
-            Append('}', w);
+            Append('}', ref w);
 
             return Self();
         }
-        public SJWriter BeginArray(in SJSpanWriter w = default)
+        public SJWriter BeginArray(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (!CheckWritableState()) return Self();
             if ((s.expect & Expect.Key) == Expect.Key) return Self("Expected writing object key");
 
-            PrepareValue(w);
-            Append('[', w);
+            PrepareValue(ref w);
+            Append('[', ref w);
 
             s.expect = Expect.None;
             s.fmtExpect = FormatExpect.NewlineIndent;
@@ -844,7 +874,7 @@ namespace BX.SJ
             s.stack.Push(SJType.Array);
             return Self();
         }
-        public SJWriter EndArray(in SJSpanWriter w = default)
+        public SJWriter EndArray(ref SJSpanWriter w)
         {
             ref var s = ref S;
             if (!CheckWritableState())                         /**/ return Self();
@@ -892,6 +922,27 @@ namespace BX.SJ
             return Self();
         }
 
+        public SJWriter BeginObject()
+        {
+            SJSpanWriter _ = default;
+            return BeginObject(ref _);
+        }
+        public SJWriter EndObject()
+        {
+            SJSpanWriter _ = default;
+            return EndObject(ref _);
+        }
+        public SJWriter BeginArray()
+        {
+            SJSpanWriter _ = default;
+            return BeginArray(ref _);
+        }
+        public SJWriter EndArray()
+        {
+            SJSpanWriter _ = default;
+            return EndArray(ref _);
+        }
+
         /// <summary>
         /// Write a key, while <see cref="s.expect"/> has <see cref="Expect.Key"/>.
         /// <b>This method will output the <paramref name="value"/> literally if <paramref name="stringify"/> is false.</b>
@@ -901,7 +952,7 @@ namespace BX.SJ
         /// </remarks>
         /// <param name="value">Name of the key entry.</param>
         /// <returns>Whether if the write was successful.</returns>
-        public SJWriter WriteLiteralKey(ReadOnlySpan<char> value, bool stringify = false, in SJSpanWriter w = default)
+        public SJWriter WriteLiteralKey(ref SJSpanWriter w, ReadOnlySpan<char> value, bool stringify = false)
         {
             ref var s = ref S;
             if (!CheckWritableState())                 /**/ return Self();
@@ -912,16 +963,16 @@ namespace BX.SJ
                 s.MarkWrittenCustomKey();
             }
 
-            PrepareValue(w);
-            if (stringify) /**/ { Append('"', w); }
-            if (stringify) /**/ { AppendEscaped(value, asciiOnly, w); }
-            else           /**/ { Append(value, w); }
-            if (stringify) /**/ { Append('"', w); }
-            Append(':', w);
+            PrepareValue(ref w);
+            if (stringify) /**/ { Append('"', ref w); }
+            if (stringify) /**/ { AppendEscaped(value, asciiOnly, ref w); }
+            else           /**/ { Append(value, ref w); }
+            if (stringify) /**/ { Append('"', ref w); }
+            Append(':', ref w);
 
             if (indentSize > 0)
             {
-                Append(' ', w);
+                Append(' ', ref w);
 
             }
 
@@ -938,58 +989,102 @@ namespace BX.SJ
         /// </remarks>
         /// <param name="name">Name of the key entry.</param>
         /// <returns>Whether if the write was successful.</returns>
-        public SJWriter WriteKeyString(ReadOnlySpan<char> name, in SJSpanWriter w = default) => WriteLiteralKey(name, stringify: true, w: w);
+        public SJWriter WriteKeyString(ref SJSpanWriter w, ReadOnlySpan<char> name) => WriteLiteralKey(name, stringify: true);
         /// <summary>
         /// Write custom number key. This is only allowed when <see cref="allowOtherKeyTypes"/> is set to <see langword="true"/>.
         /// </summary>
-        public SJWriter WriteKeyNumber(float number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteKeyNumber(ref SJSpanWriter w, float number, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(float n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
             // Leaving prefix empty string will disable prefixes
-            return WriteFormattedNumber(WriteTarget.Key, number, format, ReadOnlySpan<char>.Empty, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, ReadOnlySpan<char>.Empty, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyNumber(double number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteKeyNumber(ref SJSpanWriter w, double number, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(double n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Key, number, format, ReadOnlySpan<char>.Empty, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, ReadOnlySpan<char>.Empty, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyInt(int number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteKeyInt(ref SJSpanWriter w, int number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(int n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Key, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, prefix, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyUInt(uint number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteKeyUInt(ref SJSpanWriter w, uint number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(uint n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Key, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, prefix, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyLong(long number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteKeyLong(ref SJSpanWriter w, long number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(long n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Key, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, prefix, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyULong(ulong number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteKeyULong(ref SJSpanWriter w, ulong number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(ulong n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Key, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(ref w, WriteTarget.Key, number, format, prefix, TryFormat);
         }
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyBool(bool value, in SJSpanWriter w = default) =>
-            WriteLiteralKey(value ? SJConstants.Literal.True.ToToken() : SJConstants.Literal.False.ToToken(), stringify: false, w: w);
-        /// <inheritdoc cref="WriteKeyNumber(float, string, in SJSpanWriter)"/>
-        public SJWriter WriteKeyNull(in SJSpanWriter w = default) =>
-            WriteLiteralKey(SJConstants.Literal.Null.ToToken(), stringify: false, w: w);
+        public SJWriter WriteKeyBool(ref SJSpanWriter w, bool value) =>
+            WriteLiteralKey(ref w, value ? SJConstants.Literal.True.ToToken() : SJConstants.Literal.False.ToToken(), stringify: false);
+        public SJWriter WriteKeyNull(ref SJSpanWriter w) =>
+            WriteLiteralKey(ref w, SJConstants.Literal.Null.ToToken(), stringify: false);
+
+        public SJWriter WriteLiteralKey(ReadOnlySpan<char> value, bool stringify = false)
+        {
+            SJSpanWriter _ = default;
+            return WriteLiteralKey(ref _, value, stringify);
+        }
+        public SJWriter WriteKeyString(ReadOnlySpan<char> name)
+        {
+            SJSpanWriter _ = default;
+            return WriteLiteralKey(ref _, name, true);
+        }
+        public SJWriter WriteKeyNumber(float number, string format = SJConstants.NumberFormat)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyNumber(ref _, number, format);
+        }
+        public SJWriter WriteKeyNumber(double number, string format = SJConstants.NumberFormat)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyNumber(ref _, number, format);
+        }
+        public SJWriter WriteKeyInt(int number, string format = SJConstants.NumberFormat, string prefix = null)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyInt(ref _, number, format, prefix);
+        }
+        public SJWriter WriteKeyUInt(uint number, string format = SJConstants.NumberFormat, string prefix = null)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyUInt(ref _, number, format, prefix);
+        }
+        public SJWriter WriteKeyLong(long number, string format = SJConstants.NumberFormat, string prefix = null)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyLong(ref _, number, format, prefix);
+        }
+        public SJWriter WriteKeyULong(ulong number, string format = SJConstants.NumberFormat, string prefix = null)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyULong(ref _, number, format, prefix);
+        }
+        public SJWriter WriteKeyBool(bool value)
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyBool(ref _);
+        }
+        public SJWriter WriteKeyNull()
+        {
+            SJSpanWriter _ = default;
+            return WriteKeyNull(ref _);
+        }
 
         /// <summary>
         /// Writes a literal value with the rules for the top level object or array.
@@ -1000,7 +1095,7 @@ namespace BX.SJ
         /// (on <see cref="PrepareValue"/>). Use <see cref="WriteComment"/>- family of methods to write comment instead of this!.</br>
         /// <br>This also can be used as a faster way to write numbers if you have data for that.</br>
         /// </summary>
-        public SJWriter WriteLiteralValue(ReadOnlySpan<char> data, bool stringify = false, in SJSpanWriter w = default)
+        public SJWriter WriteLiteralValue(ref SJSpanWriter w, ReadOnlySpan<char> data, bool stringify = false)
         {
             ref var s = ref S;
             if (!CheckWritableState())                 /**/ return Self();
@@ -1009,13 +1104,13 @@ namespace BX.SJ
             PrepareValue(w);
             if (stringify)
             {
-                Append('"', w);
-                AppendEscaped(data, asciiOnly, w);
-                Append('"', w);
+                Append('"', ref w);
+                AppendEscaped(data, asciiOnly, ref w);
+                Append('"', ref w);
             }
             else
             {
-                Append(data, w);
+                Append(data, ref w);
             }
 
             if (s.depth <= 0)
@@ -1046,53 +1141,54 @@ namespace BX.SJ
 
             return Self();
         }
-        public SJWriter WriteString(ReadOnlySpan<char> value, in SJSpanWriter w = default) => WriteLiteralValue(value, stringify: true, w: w);
-        public SJWriter WriteNumber(float number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteString(ref SJSpanWriter w, ReadOnlySpan<char> value) => WriteLiteralValue(ref w, value, stringify: true);
+        public SJWriter WriteNumber(ref SJSpanWriter w, float number, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(float n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, ReadOnlySpan<char>.Empty, TryFormat, w: w);
+            SJSpanWriter _ = default;
+            return WriteFormattedNumber(WriteTarget.Value, number, format, ReadOnlySpan<char>.Empty, TryFormat);
         }
-        public SJWriter WriteNumber(double number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteNumber(ref SJSpanWriter w, double number, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(double n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, ReadOnlySpan<char>.Empty, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Value, number, format, ReadOnlySpan<char>.Empty, TryFormat);
         }
-        public SJWriter WriteInt(int number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteInt(ref SJSpanWriter w, int number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(int n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat);
         }
-        public SJWriter WriteUInt(uint number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteUInt(ref SJSpanWriter w, uint number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(uint n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat);
         }
-        public SJWriter WriteLong(long number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteLong(ref SJSpanWriter w, long number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(long n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat);
         }
-        public SJWriter WriteULong(ulong number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default)
+        public SJWriter WriteULong(ref SJSpanWriter w, ulong number, string format = SJConstants.NumberFormat, string prefix = null)
         {
             static bool TryFormat(ulong n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Value, number, format, prefix, TryFormat);
         }
-        public SJWriter WriteBool(bool value, in SJSpanWriter w = default) =>
-            WriteLiteralValue(value ? SJConstants.Literal.True.ToToken() : SJConstants.Literal.False.ToToken(), w: w);
-        public SJWriter WriteNull(in SJSpanWriter w = default) => WriteLiteralValue(SJConstants.Literal.Null.ToToken(), w: w);
+        public SJWriter WriteBool(ref SJSpanWriter w, bool value) =>
+            WriteLiteralValue(value ? SJConstants.Literal.True.ToToken() : SJConstants.Literal.False.ToToken());
+        public SJWriter WriteNull(ref SJSpanWriter w) => WriteLiteralValue(ref w, SJConstants.Literal.Null.ToToken());
 
         /// <summary>
         /// Write a type prefix. This is only allowed if <see cref="allowTypes"/> is <see langword="true"/>.
         /// </summary>
         /// <param name="type">Type literal or id. Should be a valid character matching <see cref="SJReader.IsTypeLiteralContinuation(char)"/>.</param>
         /// <param name="stringify">Write it as a string value (with '"' quotes) instead of a literal.</param>
-        public SJWriter WriteType(ReadOnlySpan<char> type, bool stringify = false, in SJSpanWriter w = default)
+        public SJWriter WriteType(ref SJSpanWriter w, ReadOnlySpan<char> type, bool stringify = false)
         {
             ref var s = ref S;
             if (!CheckWritableState()) return Self();
@@ -1124,22 +1220,20 @@ namespace BX.SJ
             return Self();
         }
         /// <summary>
-        /// <inheritdoc cref="WriteType(ReadOnlySpan{char}, bool)"/>
         /// </summary>
-        public SJWriter WriteType(int typeCode, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteType(ref SJSpanWriter w, int typeCode, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(int n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Type, typeCode, format, null, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Type, typeCode, format, null, TryFormat);
         }
         /// <summary>
-        /// <inheritdoc cref="WriteType(ReadOnlySpan{char}, bool)"/>
         /// </summary>
-        public SJWriter WriteType(long typeCode, string format = SJConstants.NumberFormat, in SJSpanWriter w = default)
+        public SJWriter WriteType(ref SJSpanWriter w, long typeCode, string format = SJConstants.NumberFormat)
         {
             static bool TryFormat(long n, Span<char> dest, ReadOnlySpan<char> format, out int written) =>
                 n.TryFormat(dest, out written, format, CultureInfo.InvariantCulture);
-            return WriteFormattedNumber(WriteTarget.Type, typeCode, format, null, TryFormat, w: w);
+            return WriteFormattedNumber(WriteTarget.Type, typeCode, format, null, TryFormat);
         }
 
         /// <summary>
@@ -1155,7 +1249,7 @@ namespace BX.SJ
         /// </param>
         /// <param name="newlineImmediately">Append a \n character after writing multiline comment. Only works with pretty printing.</param>
         /// <returns>Whether if the write was successful.</returns>
-        public SJWriter WriteComment(ReadOnlySpan<char> data, char pad = ' ', bool hasNextValue = false, bool newlineImmediately = false, in SJSpanWriter w = default)
+        public SJWriter WriteComment(ref SJSpanWriter w, ReadOnlySpan<char> data, char pad = ' ', bool hasNextValue = false, bool newlineImmediately = false)
         {
             ref var s = ref S;
             if (!CheckState()) return Self();
@@ -1188,7 +1282,7 @@ namespace BX.SJ
                             {
                                 case '/':
                                     // Write as '*\/' instead of '*/'
-                                    Append(data.Slice(start, i - start), w);
+                                    Append(data.Slice(start, i - start), ref w);
                                     Append('\\', w);
                                     Append('/', w);
                                     start = i + 1;   // Skip '/'
@@ -1205,16 +1299,16 @@ namespace BX.SJ
                     switch (c)
                     {
                         case '\n':
-                            Append(data.Slice(start, (i + 1) - start), w);
+                            Append(data.Slice(start, (i + 1) - start), ref w);
                             start = i + 1; // Skip '\n'
                             WriteIndent(s.depth, w);
                             break;
                         default: break;
                     }
                 }
-                if (start < data.Length) { Append(data.Slice(start), w); }
+                if (start < data.Length) { Append(data.Slice(start), ref w); }
                 if (padValid) { Append(pad, w); }
-                Append("*/", w);
+                Append("*/", ref w);
             }
 
             s.fmtExpect = FormatExpect.None;
@@ -1246,22 +1340,22 @@ namespace BX.SJ
         /// <param name="data">Data inside the comment to write. It is padded with spaces by default.</param>
         /// <param name="prefixPad">Padding prefix character to use. Pass 0 to not pad the <paramref name="data"/> with anything. Invalid characters (like '\n') also avoids padding.</param>
         /// <returns>Whether if the write was successful.</returns>
-        public SJWriter WriteCommentLine(ReadOnlySpan<char> data, char prefixPad = ' ', bool hasNextValue = false, in SJSpanWriter w = default)
+        public SJWriter WriteCommentLine(ref SJSpanWriter w, ReadOnlySpan<char> data, char prefixPad = ' ', bool hasNextValue = false)
         {
             ref var s = ref S;
             if (!CheckState()) return Self();
             if (!allowComments) return Self("Cannot write comments on this writer, enable 'allowComments'");
             if (s.depth > 0 && indentSize <= 0)
             {
-                return WriteComment(data, prefixPad, hasNextValue);
+                return WriteComment(ref w, data, prefixPad, hasNextValue);
             }
 
             s.MarkWrittenComment();
-            PrepareCommentValue(hasNextValue, w);
+            PrepareCommentValue(hasNextValue, ref w);
             {
                 bool padValid = prefixPad != 0 && prefixPad != '\r' && prefixPad != '\n';
-                Append("//", w);
-                if (padValid) { Append(prefixPad, w); }
+                Append("//", ref w);
+                if (padValid) { Append(prefixPad, ref w); }
                 int start = 0;
                 for (int i = 0; i < data.Length; i++)
                 {
@@ -1269,21 +1363,21 @@ namespace BX.SJ
                     switch (c)
                     {
                         case '\n':
-                            Append(data.Slice(start, (i + 1) - start), w);
+                            Append(data.Slice(start, (i + 1) - start), ref w);
                             start = i + 1;
-                            WriteIndent(s.depth, w);
-                            Append("//", w);
-                            if (padValid) { Append(prefixPad, w); }
+                            WriteIndent(s.depth, ref w);
+                            Append("//", ref w);
+                            if (padValid) { Append(prefixPad, ref w); }
                             break;
                     }
                 }
-                if (start < data.Length) Append(data.Slice(start), w);
+                if (start < data.Length) Append(data.Slice(start), ref w);
             }
             s.fmtExpect = FormatExpect.NewlineIndent;
             // something something FormatExpect is done after Expect tokens and this is whitespace sensitive
             if (s.depth > 0 && (s.expect & Expect.Comma) == Expect.Comma)
             {
-                Append('\n', w);
+                Append('\n', ref w);
                 s.fmtExpect &= ~FormatExpect.Newline;
             }
 
@@ -1291,56 +1385,33 @@ namespace BX.SJ
         }
 
         // These are like "extensions"
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(float number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default) => WriteKeyNumber(number, format, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(double number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default) => WriteKeyNumber(number, format, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(int number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteKeyInt(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(uint number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteKeyUInt(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(long number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteKeyLong(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(ulong number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteKeyULong(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(bool value, in SJSpanWriter w = default) => WriteKeyBool(value, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(ReadOnlySpan<char> value, in SJSpanWriter w = default) => WriteKeyString(value, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter WriteKey(string value, in SJSpanWriter w = default)
+        public SJWriter WriteKey(ref SJSpanWriter w, string value)
         {
-            if (value is null) return WriteKeyNull(w);
-            else return WriteKeyString(value, w);
+            if (value is null) return WriteKeyNull(ref w);
+            else return WriteKeyString(ref w, value);
+        }
+        public SJWriter Write(ref SJSpanWriter w, string value)
+        {
+            if (value is null) return WriteNull(ref w);
+            else return WriteString(ref w, value);
+        }
+        public SJWriter WriteKey(string value)
+        {
+            if (value is null) return WriteKeyNull();
+            else return WriteKeyString(value);
+        }
+        public SJWriter Write(string value)
+        {
+            if (value is null) return WriteNull();
+            else return WriteString(value);
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(float number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default) => WriteNumber(number, format, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(double number, string format = SJConstants.NumberFormat, in SJSpanWriter w = default) => WriteNumber(number, format, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(int number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteInt(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(uint number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteUInt(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(long number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteLong(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(ulong number, string format = SJConstants.NumberFormat, string prefix = null, in SJSpanWriter w = default) => WriteULong(number, format, prefix, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(bool value, in SJSpanWriter w = default) => WriteBool(value, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(ReadOnlySpan<char> value, in SJSpanWriter w = default) => WriteString(value, w);
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public SJWriter Write(string value, in SJSpanWriter w = default)
-        {
-            if (value is null) return WriteNull(w);
-            else return WriteString(value, w);
-        }
 
         // Object/Array scope
+        // !! : To be able to use this with a SpanWriter, we genuinely need 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ArrayScope Array(in SJSpanWriter w = default) => new ArrayScope(this, w);
-        public ArrayScope ArrayWithKey(ReadOnlySpan<char> key, in SJSpanWriter w = default)
+        public ArrayScope Array() => new ArrayScope(this);
+        public ArrayScope ArrayWithKey(ReadOnlySpan<char> key)
         {
             WriteKeyString(key);
             if (HasError)
@@ -1349,12 +1420,12 @@ namespace BX.SJ
                 return new ArrayScope();
             }
 
-            return new ArrayScope(this, w);
+            return new ArrayScope(this);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ObjectScope Object(in SJSpanWriter w = default) => new ObjectScope(this, w);
-        public ObjectScope ObjectWithKey(ReadOnlySpan<char> key, in SJSpanWriter w = default)
+        public ObjectScope Object() => new ObjectScope(this);
+        public ObjectScope ObjectWithKey(ReadOnlySpan<char> key)
         {
             WriteKeyString(key);
             if (HasError)
@@ -1363,7 +1434,7 @@ namespace BX.SJ
                 return new ObjectScope();
             }
 
-            return new ObjectScope(this, w);
+            return new ObjectScope(this);
         }
 
         /// <summary>

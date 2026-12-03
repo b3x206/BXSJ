@@ -28,7 +28,7 @@ namespace BX.SJ
         // Setting constants
         public const int MaxDepth = 128;
         public const int MinBufferCapacity = 64;
-        public const int MaxInterBufferSize = 512;
+        public const int MaxInterBufferSize = 2048;
         public const int MaxWriterPrefixLength = 32;
         public const string NumberFormat = "G";
 
