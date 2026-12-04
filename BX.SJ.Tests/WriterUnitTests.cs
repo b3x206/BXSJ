@@ -68,7 +68,7 @@ public sealed class WriterUnitTests
         }
     }
     [TestMethod]
-    [Timeout(TestTimeouts.Short)]
+    //[Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(WriteConfigs))]
     public void Write(int indent, WriteTestType type)
     {

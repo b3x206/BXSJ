@@ -22,13 +22,15 @@ public sealed class BufferUnitTests
     // * Large data writing
 
     [TestMethod]
-    public void Test()
+    [DynamicData(nameof(TestData.BxsjDatas), typeof(TestData))]
+    [DynamicData(nameof(TestData.JsonDatas), typeof(TestData))]
+    [DynamicData(nameof(TestData.StringDatas), typeof(TestData))]
+    public void WriteData(string data)
     {
-        const string Data = "Hello world!";
         foreach (var buffer in CreateAllBufferTypes()) using (buffer)
         {
-            buffer.Append(Data);
-            Assert.AreEqual(Data, new string(buffer.Data));
+            buffer.Append(data);
+            Assert.AreEqual(data, new string(buffer.Data));
         }
     }
 }

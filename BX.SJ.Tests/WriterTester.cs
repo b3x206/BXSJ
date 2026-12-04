@@ -402,65 +402,74 @@ public static class WriterTester
         void WriteComment(bool expectValue = false) => writer.WriteComment($"Comment {++commentCount} */ :)", hasNextValue: expectValue);
         void WriteCommentLine(bool expectValue = false) => writer.WriteCommentLine($"Comment {++commentCount} :) //", hasNextValue: expectValue);
 
-        switch (writer.S.stack.PeekValue().type)
+        try
         {
-            default:
-                throw new ArgumentException($"Unexpected top level type {writer.S.stack.PeekValue().type}", nameof(writer));
+            switch (writer.S.stack.PeekValue().type)
+            {
+                default:
+                    throw new ArgumentException($"Unexpected top level type {writer.S.stack.PeekValue().type}", nameof(writer));
 
-            case SJType.Object:
-                {
-                    if (!writer.S.expect.HasFlag(SJWriter.Expect.Key)) writer.WriteNull();
-
-                    // Test the following pattern for Object:
-                    // [comment] [line] "key": "value"
-                    // [line] "key": [comment] "value"
-                    // [line] "key": "value" [comment] 
-                    // [comment] "key": [line] "value" 
-                    // "key": [comment] [line] "value" 
-                    // "key": [line] "value" [comment]
-                    // [comment] "key": "value" [line]
-                    // "key": [comment] "value" [line]
-                    // "key": "value" [line] [comment]
-                    for (int i = 0; i < writeCount; i++)
+                case SJType.Object:
                     {
-                        for (int newline = 0; newline < 3; newline++)
+                        if (!writer.S.expect.HasFlag(SJWriter.Expect.Key)) writer.WriteNull();
+
+                        // Test the following pattern for Object:
+                        // [comment] [line] "key": "value"
+                        // [line] "key": [comment] "value"
+                        // [line] "key": "value" [comment] 
+                        // [comment] "key": [line] "value" 
+                        // "key": [comment] [line] "value" 
+                        // "key": [line] "value" [comment]
+                        // [comment] "key": "value" [line]
+                        // "key": [comment] "value" [line]
+                        // "key": "value" [line] [comment]
+                        for (int i = 0; i < writeCount; i++)
                         {
-                            for (int comment = 0; comment < 3; comment++)
+                            for (int newline = 0; newline < 3; newline++)
                             {
-                                if (comment == 0) WriteComment(true);
-                                if (newline == 0) WriteCommentLine(true);
+                                for (int comment = 0; comment < 3; comment++)
+                                {
+                                    if (comment == 0) WriteComment(true);
+                                    if (newline == 0) WriteCommentLine(true);
 
-                                writer.WriteKey($"newline {newline} + {i}");
-                                if (comment == 1) WriteComment(true);
-                                if (newline == 1) WriteCommentLine(true);
+                                    writer.WriteKey($"newline {newline} + {i}");
+                                    if (comment == 1) WriteComment(true);
+                                    if (newline == 1) WriteCommentLine(true);
 
-                                writer.WriteString($"comment {comment} + {i}");
-                                if (comment == 2) WriteComment(i < (writeCount - 1));
-                                if (newline == 2) WriteCommentLine(i < (writeCount - 1));
+                                    writer.WriteString($"comment {comment} + {i}");
+                                    if (comment == 2) WriteComment(i < (writeCount - 1));
+                                    if (newline == 2) WriteCommentLine(i < (writeCount - 1));
+                                }
                             }
                         }
+                        break;
                     }
-                    break;
-                }
-            case SJType.Array:
-                {
-                    for (int i = 0; i < writeCount; i++)
+                case SJType.Array:
                     {
-                        for (int newline = 0; newline < 2; newline++)
+                        for (int i = 0; i < writeCount; i++)
                         {
-                            for (int comment = 0; comment < 2; comment++)
+                            for (int newline = 0; newline < 2; newline++)
                             {
-                                if (comment == 0) WriteComment(true);
-                                if (newline == 0) WriteCommentLine(true);
+                                for (int comment = 0; comment < 2; comment++)
+                                {
+                                    if (comment == 0) WriteComment(true);
+                                    if (newline == 0) WriteCommentLine(true);
 
-                                writer.Write($"newline + comment {newline} + {comment} + {i}");
-                                if (comment == 1) WriteComment(i < (writeCount - 1));
-                                if (newline == 1) WriteCommentLine(i < (writeCount - 1));
+                                    writer.Write($"newline + comment {newline} + {comment} + {i}");
+                                    if (comment == 1) WriteComment(i < (writeCount - 1));
+                                    if (newline == 1) WriteCommentLine(i < (writeCount - 1));
+                                }
                             }
                         }
+                        break;
                     }
-                    break;
-                }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(e);
+            _ = 0;
+            throw;
         }
     }
 

@@ -952,7 +952,6 @@ namespace BX.SJ
             {
                 // Value is top level
                 S.ended = true;
-                Console.WriteLine("Set ended as literal is top level");
                 S.expect |= Expect.NotType;
             }
             else
@@ -972,6 +971,7 @@ namespace BX.SJ
                 // Key or value which can be typed both
                 S.expect &= ~Expect.NotType;
             }
+            S.expect &= ~Expect.Value;
             S.fmtExpect = FormatExpect.NewlineIndent;
 
             return Self();
