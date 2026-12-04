@@ -137,7 +137,7 @@ namespace BX.SJ
             {
                 default: throw new ArgumentException($"Invalid buffer type : {type}", nameof(type));
                 case Type.StringBuilder:
-                    sb = MaxCapacity > 0 ?
+                    sb = maxCapacity > 0 ?
                         new StringBuilder(capacity: capacity, maxCapacity: maxCapacity) :
                         new StringBuilder(capacity: capacity);
                     this.pooledSbCache = pooledSbCache;
@@ -457,6 +457,12 @@ namespace BX.SJ
 
                 disposed = true;
             }
+        }
+
+        public override string ToString()
+        {
+            if (disposed) return $"[SJBuffer] Disposed";
+            return $"[SJBuffer] type: <{type}>, length: <{Length}>, capacity: <{Capacity}>, max capacity: <{MaxCapacity}>";
         }
         public void Dispose()
         {

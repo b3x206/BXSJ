@@ -1,4 +1,7 @@
-﻿namespace BX.SJ.Tests;
+﻿using System.Diagnostics;
+using System.Text;
+
+namespace BX.SJ.Tests;
 
 public static class AssertEx
 {
@@ -13,9 +16,93 @@ public static class AssertEx
         Assert.IsFalse(string.IsNullOrEmpty(data), message ?? $"Expected string data to be not null or empty, got {(data is null ? "null data" : "empty data")} instead");
     }
 
+    private static void To4DigitHex(char c, int index, ref Span<char> chars)
+    {
+        Debug.Assert((chars.Length - index) >= 4);
+        const string Digits = "0123456789ABCDEF";
+        for (int i = 0, j = 12; i < 4; i++, j -= 4)
+        {
+            chars[i + index] = Digits[((c >> j) & 0xF)];
+        }
+    }
+    private static void To4DigitHex(char c, ref Span<char> chars) => To4DigitHex(c, 0, ref chars);
+    private static void SelectToCharStrings(StringBuilder to, ReadOnlySpan<char> chars)
+    {
+        // \u1234
+        const int Stride = 6;
+        if (to.Length / Stride < chars.Length) throw new ArgumentException("Likely cannot fit char codes to given span", nameof(to));
+
+        Span<char> fmt = stackalloc char[Stride];
+        fmt[0] = '\\';
+        fmt[1] = 'u';
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (c > byte.MaxValue)
+            {
+                To4DigitHex(chars[i], 2, ref fmt);
+                to.Append(fmt);
+            }
+            else
+            {
+                to.Append(c);
+            }
+        }
+    }
+    private static void SelectToCharString(StringBuilder to, char ch)
+    {
+        const int Stride = 6;
+
+        // \u1234
+        Span<char> fmt = stackalloc char[Stride];
+        fmt[0] = '\\';
+        fmt[1] = 'u';
+        {
+            if (ch > byte.MaxValue)
+            {
+                To4DigitHex(ch, 2, ref fmt);
+                to.Append(fmt);
+            }
+            else
+            {
+                to.Append(ch);
+            }
+        }
+    }
     public static void AreEqual(this Assert _, ReadOnlySpan<char> expected, ReadOnlySpan<char> actual)
     {
-        Assert.IsTrue(MemoryExtensions.SequenceEqual(expected, actual), $"Expected string data to equal '{expected}', got '{actual}'");
+        // New MSTest logger is better. Replicate it's behaviour
+        // This makes it harder to use string comparison, but whatever that's either internal to .NET or convoluted.
+        StringBuilder message = new();
+        bool lengthSame = expected.Length == actual.Length;
+        int firstDiff = -1;
+        for (int i = 0; i < expected.Length && i < actual.Length; i++)
+        {
+            if (expected[i] != actual[i])
+            {
+                firstDiff = i;
+                break;
+            }
+        }
+        if (!lengthSame) message.Append($"Length of string data is not equal: (expected) {expected.Length} != (actual) {actual.Length}");
+        if (firstDiff >= 0)
+        {
+            const int D = 4;
+
+            // Lower is inclusive, upper is exclusive.
+            message.Append("Strings differ at ").Append(firstDiff).Append('.')
+                .Append("Expected : "); SelectToCharStrings(message, expected[Math.Max(0, firstDiff - D)..firstDiff]);
+            message.Append("[["); SelectToCharString(message, expected[firstDiff]); message.Append("]]");
+            /**/ SelectToCharStrings(message, expected[Math.Min(expected.Length - 1, firstDiff + 1)..Math.Min(expected.Length, firstDiff + D)]);
+
+            message.Append('\n')
+                .Append("Actual : "); SelectToCharStrings(message, actual[Math.Max(0, firstDiff - D)..firstDiff]);
+            message.Append("[["); SelectToCharString(message, actual[firstDiff]); message.Append("]]");
+            /**/ SelectToCharStrings(message, actual[Math.Min(actual.Length - 1, firstDiff + 1)..Math.Min(actual.Length, firstDiff + D)]);
+        }
+
+        bool passes = lengthSame && firstDiff < 0;
+        Assert.IsTrue(passes, $"Expected string data to equal '{expected}', got '{actual}'.\n{message}");
     }
 
     public static void HasFlag<T>(this Assert _, T @enum, T flag) where T : Enum =>

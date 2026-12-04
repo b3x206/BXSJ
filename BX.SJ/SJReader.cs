@@ -117,6 +117,11 @@ namespace BX.SJ
                 if (!b.IsValid) throw new ArgumentNullException(nameof(b));
                 return new BufferValue(b) { i = this };
             }
+
+            public override readonly string ToString()
+            {
+                return $"[SJReader.ValueInfo] type:{type}, start:{start}, end:{end}, depth:{depth}";
+            }
         }
         /// <summary>
         /// Result from Read that can be stored in heap.
@@ -170,10 +175,7 @@ namespace BX.SJ
             }
             public static explicit operator Value(BufferValue v) => v.ToValue();
 
-            public override readonly string ToString()
-            {
-                return $"[SJReader.BufferValue] type:{i.type}, start:{i.start}, end:{i.end}, depth:{i.depth}";
-            }
+            public override readonly string ToString() => i.ToString();
         }
         /// <summary>
         /// Intermediate value result from <see cref="Read"/>.
@@ -241,10 +243,7 @@ namespace BX.SJ
             }
             public static explicit operator BufferValue(Value v) => v.ToBufferValue();
 
-            public override readonly string ToString()
-            {
-                return $"[SJReader.Value] type:{i.type}, start:{i.start}, end:{i.end}, depth:{i.depth}";
-            }
+            public override readonly string ToString() => i.ToString();
         }
 
         [Flags]
@@ -860,6 +859,8 @@ namespace BX.SJ
             }
 
             // TODO : Must be aware whether if the state was just popped.
+            Console.WriteLine($"Updating value : {v.i} / {new string(v.TrySlice())}");
+
             ref State.Stacked cs = ref S.stack.PeekValue();
             switch (cs.type)
             {
@@ -874,14 +875,12 @@ namespace BX.SJ
                                 {
                                     case SJType.Array:
                                     case SJType.Object:
-                                        Error = "Recursive key types are not supported";
-                                        return false;
+                                        return WithError(false, "Recursive key types are not supported");
                                 }
                             }
                             else
                             {
-                                Error = "Expected object key as valid Key type";
-                                return false;
+                                return WithError(false, "Expected object key as valid Key type");
                             }
                         }
                         // Promote to key
@@ -891,37 +890,41 @@ namespace BX.SJ
 
                         S.expect &= ~(Expect.Key | Expect.NotType);
                         S.expect |= Expect.Colon;
+                        Console.WriteLine($"Promoted value : {v.i} to key : {new string(v.TrySlice())}");
                     }
                     else
                     {
                         cs.count++;
+                        if (maxEntryCount > 0 && cs.count > maxEntryCount)
+                            return WithError(false, "Exceeded maximum entry count within object");
                         S.expect &= ~(Expect.Colon | Expect.NotType);
                         S.expect |= Expect.Comma | Expect.Key;
                     }
                     break;
                 case SJType.Array:
                     cs.count++;
+                    if (maxEntryCount > 0 && cs.count > maxEntryCount)
+                        return WithError(false, "Exceeded maximum entry count within object");
                     S.expect &= ~Expect.NotType;
                     S.expect |= Expect.Comma;
                     break;
                 default:
-                    Error = $"Invalid S.current state type {cs.type}";
-                    return false;
+                    return WithError(false, $"Invalid S.current state type {cs.type}");
             }
 
             return true;
         }
 
-        private bool doesUsesBuffer;
+        private bool dataIsBuffer;
         private readonly struct UsesBufferScope : IDisposable
         {
             private readonly SJReader r;
             public UsesBufferScope(SJReader r)
             {
                 this.r = r;
-                r.doesUsesBuffer = true;
+                r.dataIsBuffer = true;
             }
-            public void Dispose() => r.doesUsesBuffer = false;
+            public void Dispose() => r.dataIsBuffer = false;
         }
         private UsesBufferScope UsesBuffer() => new UsesBufferScope(this);
         public Value Read()
@@ -939,7 +942,7 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public Value Read(ReadOnlySpan<char> data)
         {
-            var result = new Value(data, doesUsesBuffer ? _buffer : null);
+            var result = new Value(data, dataIsBuffer ? _buffer : null);
             S.ended = HasError;
         _Top:
             if (HasError)
@@ -979,7 +982,7 @@ namespace BX.SJ
                 return result;
             }
 
-            char ch = (char)S.current;
+            char ch = data.At(S.current);
             // Skip : White Space
             if (char.IsWhiteSpace(ch))
             {
@@ -991,7 +994,7 @@ namespace BX.SJ
                 {
                     goto _Top;
                 }
-                ch = (char)S.current;
+                ch = data.At(S.current);
             }
             result.i.start = S.current;
 
@@ -1103,7 +1106,7 @@ namespace BX.SJ
                     Error = "Trailing comma character for the last value before end";
                     goto _Top;
                 }
-                result.i.end = S.current;
+                result.i.end = S.current++;
 
                 // TODO : Must update state according to top state as that was implicit.
                 var top = S.stack.PeekValue();
@@ -1139,6 +1142,7 @@ namespace BX.SJ
                 S.expect = isObject ? Expect.Key : Expect.None;
 
                 result.i.depth = (ushort)S.Depth;
+                S.current++;
 
                 if (!UpdateState(ref result))
                 {

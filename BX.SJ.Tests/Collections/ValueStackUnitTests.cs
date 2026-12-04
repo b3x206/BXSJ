@@ -1,7 +1,7 @@
 ﻿using BX.SJ.Collections;
 using System.Collections;
 
-namespace BX.SJ.Tests.Impl.Collections;
+namespace BX.SJ.Tests.Collections;
 
 [TestClass]
 public sealed class ValueStackUnitTests

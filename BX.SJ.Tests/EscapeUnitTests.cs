@@ -1,7 +1,7 @@
 ﻿using System.Text;
 using static BX.SJ.Tests.TestData;
 
-namespace BX.SJ.Tests.Impl;
+namespace BX.SJ.Tests;
 
 [TestClass]
 public sealed class EscapeUnitTests

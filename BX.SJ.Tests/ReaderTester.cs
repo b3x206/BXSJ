@@ -595,12 +595,13 @@ public static class ReaderTester
             ReadInnerTokens(sb, reader, root, throwError);
         }
     }
-    public static StringBuilder ReadWithTokens(SJReader reader, bool throwError = true)
+    public static StringBuilder ReadWithTokens(SJReader r, bool jsc = false, bool throwError = true)
     {
-        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(r, nameof(r));
+        r.allowComments = jsc;
 
         var sb = new StringBuilder(DefaultSbCapacity);
-        ReadWithTokens(reader, sb, throwError);
+        ReadWithTokens(r, sb, throwError);
         return sb;
     }
 
@@ -624,42 +625,33 @@ public static class ReaderTester
         return sb;
     }
 
-    // With data provider
-    //public static StringBuilder ReadWithTokens<TData>(string data, bool jsc = false, bool throwError = true)
-    //    where TData : ISJDataReader
+    //public static StringBuilder Read(SJReader r, bool jsc = false, bool indents = false, bool typePrefix = false)
     //{
-    //    using var r = new SJReader().SetData(data);
-    //    r.allowComments = jsc;
-    //    return ReadWithTokens(r, throwError);
-    //}
-    //public static StringBuilder Read<TData>(TData data, bool jsc = false, bool indents = false, bool typePrefix = false)
-    //    where TData : ISJDataReader
-    //{
-    //    using var r = new SJReader(data);
+    //    ArgumentNullException.ThrowIfNull(r, nameof(r));
     //    r.allowComments = jsc;
     //    return Read(r, indents: indents, typePrefix: typePrefix);
     //}
-    //public static StringBuilder ReadBXSJWithTokens<TData>(TData data,
-    //    bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
-    //) where TData : ISJDataReader
-    //{
-    //    using var r = new SJReader(data);
-    //    r.allowComments = comments;
-    //    r.allowOtherKeyTypes = otherKeys;
-    //    r.allowTrailingComma = trailingComma;
-    //    r.allowTypes = types;
-    //    return ReadWithTokens(r);
-    //}
-    //public static StringBuilder ReadBXSJ<TData>(
-    //    TData data, bool indents = false, bool typePrefix = false,
-    //    bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true
-    //) where TData : ISJDataReader
-    //{
-    //    using var r = new SJReader(data);
-    //    r.allowComments = comments;
-    //    r.allowOtherKeyTypes = otherKeys;
-    //    r.allowTrailingComma = trailingComma;
-    //    r.allowTypes = types;
-    //    return Read(r, indents: indents, typePrefix: typePrefix);
-    //}
+    public static StringBuilder ReadBXSJWithTokens(SJReader r,
+        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true)
+    {
+        ArgumentNullException.ThrowIfNull(r, nameof(r));
+        r.allowComments = comments;
+        r.allowOtherKeyTypes = otherKeys;
+        r.allowTrailingComma = trailingComma;
+        r.allowTypes = types;
+
+        return ReadWithTokens(r, throwError: true);
+    }
+    public static StringBuilder ReadBXSJ(
+        SJReader r, bool indents = false, bool typePrefix = false,
+        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true)
+    {
+        ArgumentNullException.ThrowIfNull(r, nameof(r));
+        r.allowComments = comments;
+        r.allowOtherKeyTypes = otherKeys;
+        r.allowTrailingComma = trailingComma;
+        r.allowTypes = types;
+
+        return Read(r, indents: indents, typePrefix: typePrefix);
+    }
 }

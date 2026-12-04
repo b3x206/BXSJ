@@ -167,7 +167,7 @@ namespace BX.SJ.Tests.Examples
         public static string ToJSON(SJTree tree, SJWriter writer)
         {
             WriteTo(tree, writer);
-            return writer.ReadData() ?? "";
+            return new string(writer.ReadData());
         }
         public static void WriteTo(SJTree tree, SJWriter writer)
         {

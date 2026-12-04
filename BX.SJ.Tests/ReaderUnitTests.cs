@@ -1,0 +1,816 @@
+﻿using static BX.SJ.Tests.TestData;
+using static BX.SJ.Tests.ReaderTester;
+using System.Text;
+using System.Reflection;
+using System.Globalization;
+
+namespace BX.SJ.Tests;
+
+/// <summary>
+/// Base unit tests for a <see cref="SJReader"/> that must pass.
+/// </summary>
+/// <typeparam name="TReader">Data reader type for the target <see cref="SJReader"/>.</typeparam>
+[TestClass]
+public sealed class ReaderUnitTests
+{
+    // -- Config
+    // ! : This technically _also_ tests buffer.
+    //     Latest version will just do this:
+    static SJReader FromString(string data) => new SJReader().SetData(data);
+    static SJReader FromStream(Stream data, Encoding? enc)
+    {
+        using var sr = new StreamReader(data, enc);
+        return new SJReader().SetData(sr.ReadToEnd());
+    }
+    static SJReader FromStringWithEncoding(string data, Encoding enc)
+    {
+        var ms = new MemoryStream(enc.GetBytes(data));
+        return FromStream(ms, enc);
+    }
+    private static string CreateMaxRecursiveString(string tks, int maxDepth)
+    {
+        if (string.IsNullOrEmpty(tks))
+        {
+            throw new ArgumentException($"'{nameof(tks)}' cannot be null or empty.", nameof(tks));
+        }
+        if (tks.Length != 2)
+        {
+            throw new ArgumentException($"'{nameof(tks)}' must exactly have two characters, one for opening and one for closing.", nameof(tks));
+        }
+
+        if (tks[0] == '{')
+        {
+            // keys are needed for nesting object, with the exception of the last object
+            // {"a":{"a":...
+            return string.Concat(tks[0],
+                string.Join("", Enumerable.Repeat($"\"a\":{tks[0]}", maxDepth)),
+                string.Join("", Enumerable.Repeat(tks[1], maxDepth + 1))
+            );
+        }
+        else
+        {
+            // [[[...
+            return string.Concat(
+                string.Join("", Enumerable.Repeat(tks[0], maxDepth + 1)),
+                string.Join("", Enumerable.Repeat(tks[1], maxDepth + 1))
+            );
+        }
+    }
+
+    // - Processors
+    /// <summary>
+    /// Processors for the encoding parameter in the tests.
+    /// Only unicode compatible encodings are allowed, even though theoretically SJ can work fine with just ascii.
+    /// <br>This is because the test tests emojis and other stuff.</br>
+    /// </summary>
+    public static IEnumerable<Encoding[]> EncodedStringProcessors =>
+        [[Encoding.UTF8], [Encoding.Unicode], [Encoding.BigEndianUnicode], [Encoding.UTF32]];
+    public static string GetEncodedTestName(MethodInfo info, object[] data)
+    {
+        var data0 = data[0];
+        if (ReferenceEquals(data0, Encoding.Unicode))
+        {
+            return $"{info.Name}_UnicodeEncoding";
+        }
+        if (ReferenceEquals(data0, Encoding.BigEndianUnicode))
+        {
+            return $"{info.Name}_BigEndianUnicodeEncoding";
+        }
+        return $"{info.Name}_{data0}";
+    }
+
+    // - Tests
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
+    public void RootLiterals(string data, string _) =>
+        // Since the empty builder for the sample code is simple but matching, it must equal.
+        Assert.AreEqual(data, ReadWithTokens(FromString(data)).ToString());
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(JsonTruncatedRootDatas), typeof(TestData))]
+    public void TruncatedRootLiterals(string data) =>
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("    ")]
+    [DataRow("    \t\r\n\v")]
+    [Timeout(TestTimeouts.Short)] // !! : Only ASCII whitespace is detected, rest is considered invalid token.
+    public void EmptyOrWhitespace(string data) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data), throwError: true));
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(BxsjRootDatas), typeof(TestData))]
+    public void BXSJRootLiterals(string data, string expected) =>
+        Assert.AreEqual(expected, ReadBXSJ(FromString(data)).ToString());
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(BxsjTruncatedRootDatas), typeof(TestData))]
+    public void TruncatedBXSJRootLiterals(string data) =>
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
+    public void RootWithComments(string data, string _)
+    {
+        const string ContentLeft = "// This is a comment!";
+        const string ContentRight1 = "// Dear god..";
+        const string ContentRight2 = "/* There's more! No. */";
+        string CommentLeft = $"{ContentLeft}" + Environment.NewLine;
+        string CommentRight = $"{ContentRight1}" + Environment.NewLine + $"{ContentRight2}";
+
+        Assert.AreEqual(data, ReadWithTokens(FromString(data), jsc: true).ToString());
+        // One with valid formatting and one that the reader outputs.
+        string readerData = $"{CommentLeft}{data}{CommentRight}";
+        Assert.AreEqual(readerData, ReadWithTokens(FromString(readerData), jsc: true).ToString());
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
+    public void RootWithTypes(string data, string _)
+    {
+        Assert.AreEqual(data, ReadBXSJWithTokens(FromString(data)).ToString());
+        foreach (string type in BxsjTypeDatas.Select(v => v[0]))
+        {
+            string readerData = $"{type}{data}"; // Read with tokens ignores whitespace
+            Assert.AreEqual(readerData, ReadBXSJWithTokens(FromString(readerData)).ToString());
+        }
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(JsonDatas), typeof(TestData))]
+    public void JsonDatas(string d) => ReadWithTokens(FromString(d));
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(InvalidJsonDatas), typeof(TestData))]
+    public void InvalidJsonDatas(string d) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(d)));
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(BxsjDatas), typeof(TestData))]
+    public void BXSJDatas(string d) => ReadBXSJWithTokens(FromString(d));
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(InvalidBxsjDatas), typeof(TestData))]
+    public void InvalidBXSJDatas(string d) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(d)));
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Mid)]
+    [DynamicData(nameof(EncodedStringProcessors), DynamicDataDisplayName = nameof(GetEncodedTestName))]
+    public void EmojiSpam(Encoding enc)
+    {
+        SJReader reader = FromStringWithEncoding(JsonDataFireSpam, enc);
+        var root = reader.Read();
+        Assert.AreEqual(SJType.Object, root.i.type, $"Expected root to be object, it is instead this : {root.i}");
+        while (reader.IterateObject(root, out SJReader.Value k, out SJReader.Value v))
+        {
+            Assert.AreEqual(FireSpamKey, new string(k.Slice()), "Keys must be equal");
+            Assert.AreEqual(SJType.Key, k.i.type);
+            Assert.AreEqual(FireSpamValue, new string(v.Slice()), "Values must be equal");
+            Assert.AreEqual(SJType.String, v.i.type);
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Mid)]
+    [DynamicData(nameof(EncodedStringProcessors), DynamicDataDisplayName = nameof(GetEncodedTestName))]
+    public void EmojiSpamLiteral(Encoding enc)
+    {
+        // Buffered readers / writers (such as stream based ones) can struggle with this with invalidly truncated read from the resources with other encodings.
+        SJReader reader = FromStringWithEncoding($"\"{DataEmojiSpam}\"", enc);
+        var root = reader.Read();
+        Assert.AreEqual(SJType.String, root.i.type);
+        Assert.IsTrue(root.Slice().SequenceEqual(DataEmojiSpam), "Sliced value must equal the string inside the literal.");
+    }
+
+    // Tricky conditions on the comma/colon state / Stacking
+    [TestMethod]
+    [DataRow("[]", SJConstants.MaxDepth - 1)]
+    [DataRow("{}", SJConstants.MaxDepth - 1)]
+    [Timeout(TestTimeouts.Short)]
+    public void ValidDepth(string tks, int depth) => ReadWithTokens(FromString(CreateMaxRecursiveString(tks, depth)));
+    [TestMethod]
+    [DataRow("[]", SJConstants.MaxDepth)]
+    [DataRow("{}", SJConstants.MaxDepth)]
+    [Timeout(TestTimeouts.Short)]
+    public void InvalidDepth(string tks, int depth) => Assert.Throws<SJReader.ReaderException>(() =>
+        ReadWithTokens(FromString(CreateMaxRecursiveString(tks, depth)))
+    );
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"[""hello"" 1 2 3 4 5]")]
+    [DataRow(@"{""hello"": 124 ""world!"": ""world: yo"" ""look"": ""no comma! waow bradar please JSON code make no mistakes""}")]
+    [DataRow(@"{""hello"" 124, ""gurt"" ""yo"", ""yogurt"" ""yes""}")]
+    public void CommaColonState(string data) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"{ ""numbers"": {
+""normal"": 123124.214124,
+""nNormal"": -123124.214124,
+""hex"": 0xDEADBEEF,
+""sci"": 1e+17,
+""octal"": 0o22447,
+""binary"": 0b11010011101,
+""notVeryValidButAccepted"": 01oo3o5x070e0e00
+}}")]
+    public void AcceptedNumbers(string s) => ReadWithTokens(FromString(s));
+
+    // Invalid Json with settings
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"{ ""a"": ""b"", ""c"": [""d"", ""e"", true, false, 23, { ""c"": false, },], ""ss"": true, }")]
+    public void TrailingCommas(string s)
+    {
+        var r = new SJReader().SetData(s);
+        r.allowTrailingComma = true;
+        ReadWithTokens(r);
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"{ ""a"": ""b"", 1235: [""d"", ""e"", true, false, 23, { null: false, true: true }], 0x3589: true }")]
+    public void OtherKeyTypes(string s)
+    {
+        SJReader r = new SJReader().SetData(s);
+        r.allowOtherKeyTypes = true;
+        ReadWithTokens(r);
+    }
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"{ ""a"": ""b"", 1235: [""d"", ""e"", true, false, 23, { null: false, true: true, },], 0x3589: true, }")]
+    public void AllTolerance(string s)
+    {
+        SJReader r = new SJReader().SetData(s);
+        r.allowTrailingComma = true;
+        r.allowOtherKeyTypes = true;
+        ReadWithTokens(r);
+    }
+
+    // BXSJ
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"{ ""key"" /* inline */ : ""value"" }")]
+    [DataRow(@"{ ""key"" : /* inline */ ""value"" }")]
+    [DataRow(@"{ ""key"" : ""value"" /* trailing */ , ""key2"": ""value2"" }")]
+    [DataRow(@"[ 1, 2, 3 /* trailing array */, 4, 5]")]
+    [DataRow(@"[ 1, 2, 3 /* trailing array */]")]
+    public void TrickyComments(string data) => ReadWithTokens(FromString(data), jsc: true);
+
+    // Validation
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void ResetRetainsData()
+    {
+        // Validate whether if JsonData1 is loaded correctly.
+        SJReader reader = new SJReader().SetData(JsonData1);
+        ReadWithTokens(reader);
+        // Position is off by one if all chars are exhausted, which is generally the case.
+        Assert.AreEqual(JsonData1.Length, reader.S.current);
+
+        // Read again with test
+        reader.Reset();
+        ReadWithTokens(reader);
+        Assert.AreEqual(JsonData1.Length, reader.S.current);
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DynamicData(nameof(BxsjValidatedDatas), typeof(TestData))]
+    public void StateValidatedData(string s)
+    {
+        // Validator fetches any value entry that is contained on the target type through reflection.
+        static bool AssertValidation(SJReader reader, SJReader.Value v)
+        {
+            Assert.AreEqual(SJType.Comment, v.i.type);
+
+            const string start = "assert=";
+            const string sep = "=";
+            const string stackable = "top.";
+            const char asSep = '&';
+
+            // RegExp's are to make it more understandable and are not 100% accurate.
+            // Pass 1:
+            // @"(.+)\s*&\s*"g
+            ReadOnlySpan<char> comment = v.Slice();
+            int assertionsCount = comment.Count(asSep) + 1;
+            Span<Range> slices = assertionsCount > 16 ? new Range[assertionsCount] : stackalloc Range[assertionsCount];
+            comment.Split(slices, asSep, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+            // Pass 2:
+            //   ├─ Declaration
+            //   │          ├─ Use State's State.Stacked top
+            //   │          │     ├─ Name of the field
+            //   │          │     │        ├─ Value expected from it's ToString
+            // @"(assert=\s*(top.)?([^=]+)=(.*))"g
+            bool anyAssertions = false;
+            foreach (Range slice in slices)
+            {
+                ReadOnlySpan<char> s = comment[slice];
+                if (!s.StartsWith(start)) continue; // Not an assertion
+                s = s[start.Length..];
+                anyAssertions = true;
+
+                int sepIdx = s.IndexOf(sep);
+                ReadOnlySpan<char> sMemberName = s[..sepIdx];
+                int stackedIndex = sMemberName.IndexOf(stackable);
+
+                Type type = typeof(SJReader.State);
+                object state = reader.S;
+
+                switch (stackedIndex)
+                {
+                    // Must be prefix, but is ignored if not..
+                    case 0:
+                        sMemberName = sMemberName[stackable.Length..];
+                        type = typeof(SJReader.State.Stacked);
+                        state = reader.S.stack.PeekValue();
+                        break;
+                }
+
+                string memberName = new(sMemberName.Trim());
+                ReadOnlySpan<char> value = s[(sepIdx + sep.Length)..].Trim();
+
+                // We can compare ToString representation (invariant one)
+                CultureInfo prevCulture = CultureInfo.CurrentCulture;
+                try
+                {
+                    CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+                    const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    do
+                    {
+                        var f = type.GetField(memberName, bf);
+                        if (f is not null)
+                        {
+                            Assert.That.AreEqual(value, f.GetValue(state)?.ToString());
+                            break;
+                        }
+                        var p = type.GetProperty(memberName, bf);
+                        if (p is not null)
+                        {
+                            Assert.That.AreEqual(value, p.GetValue(state)?.ToString());
+                            break;
+                        }
+
+                        string fieldsAndProperties = "";
+                        try
+                        {
+                            var members = type.GetMembers(bf);
+                            fieldsAndProperties = string.Join(", ",
+                                members
+                                    .Where(v => v is FieldInfo)
+                                    .Select(v => $"{(v as FieldInfo)?.FieldType} {v.Name}")
+                                .Concat(
+                                members
+                                    .Where(v => v is PropertyInfo)
+                                    .Select(v => $"{(v as PropertyInfo)?.PropertyType} {v.Name}"))
+                            );
+                        }
+                        catch
+                        {
+                            fieldsAndProperties = "";
+                        }
+
+                        Assert.Fail(@$"Field or Property to assert '{memberName}' does not exist on type '{type}'
+Fields + Properties available : {fieldsAndProperties}");
+                        return false;
+                    }
+                    while (false);
+                }
+                finally
+                {
+                    CultureInfo.CurrentCulture = prevCulture;
+                }
+            }
+            return anyAssertions;
+        }
+
+        var r = FromString(s);
+        r.allowComments = true;
+
+        ReadWithHandler(r, (self, v) =>
+        {
+            if (v.i.type == SJType.Comment)
+            {
+                if (!AssertValidation(self, v)) Console.WriteLine($"Comment with content <{v.Slice()}> does not have an assertion.");
+            }
+            return true;
+        });
+    }
+
+    // Reader no longer disposes
+    //[TestMethod]
+    //[Timeout(TestTimeouts.Short)]
+    //[DataRow(1)]
+    //[DataRow(4)]
+    //public void DisposeTimes(int n)
+    //{
+    //    // Disposing multiple times shouldn't error.
+    //    SJReader reader = new SJReader().SetData(JsonData1);
+    //    Read(reader);
+    //    for (int i = 0; i < n; i++) reader.Dispose();
+    //}
+    //[TestMethod]
+    //[Timeout(TestTimeouts.Short)]
+    //public void AfterDispose()
+    //{
+    //    // Data itself is also disposable, but it's assumed that it has all the resources freed up.
+    //    SJReader reader = new SJReader().SetData(JsonData1);
+    //    Action<SJReader>[] acts = [
+    //        // Anything that must throw is here (since Action does not match these methods exactly this is done)
+    //        static (r) => r.Read(),
+    //        static (r) => r.Reset(),
+    //        (r) => { r.PushState(); },
+    //        (r) => { r.PopState(); },
+    //        static (r) => r.SetData(null), // Will throw InvalidOperationException when disposed
+    //    ];
+    //    SJReader.BufferValue lastValue = default;
+    //    Action<SJReader.Value>[] valActs = [
+    //        static (v) => v.Slice(),
+    //        static (v) => { if (!v.TrySlice(out _)) throw new InvalidOperationException(); },
+    //    ];
+
+    //    // JsonData1 should have more than 4 elements
+    //    ReadWithHandler(reader, (r, v) =>
+    //    {
+    //        lastValue = v.ToBufferValue();
+    //        return r.S.readValueCount <= 4;
+    //    });
+    //    reader.Dispose();
+
+    //    // SJReader
+    //    for (int i = 0; i < acts.Length; i++)
+    //    {
+    //        Action<SJReader> mustThrow = acts[i];
+    //        Assert.Throws<InvalidOperationException>(() => mustThrow(reader), $"Action {i + 1} does not throw InvalidOperationException on disposed reader.");
+    //    }
+    //    // SJReader.Value
+    //    for (int i = 0; i < valActs.Length; i++)
+    //    {
+    //        Action<SJReader.Value> mustThrow = valActs[i];
+    //        Assert.Throws<InvalidOperationException>(() => mustThrow(lastValue.ToValue()), $"Action for Value {i + 1} does not throw InvalidOperationException on disposed reader.");
+    //    }
+    //    for (int i = 0; i < valActs.Length; i++)
+    //    {
+    //        Action<SJReader.Value> mustThrow = valActs[i];
+    //        Assert.Throws<InvalidOperationException>(() => mustThrow(default), $"Action for Value {i + 1} does not throw InvalidOperationException on disposed reader.");
+    //    }
+    //}
+
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void ResetClearsState()
+    {
+        static void ValidateResetState(SJReader r)
+        {
+            Assert.That.IsNullOrEmpty(r.Error, "Error state must reset on Reset");
+            Assert.AreEqual(0, r.S.current, "Reader position must be zero after reset");
+            Assert.AreEqual(0, r.S.Depth, "Reader depth must be zero after reset");
+            Assert.AreEqual(0U, r.S.readValueCount, "Total value count must be zero after reset");
+            Assert.AreEqual(SJReader.Expect.None, r.S.expect, "Reader expectation must be none for root");
+            Assert.IsFalse(r.S.ended, "Reader finish state must be false");
+            Assert.IsFalse(r.S.HasStackValues, "Reader must not have any stack values after reset");
+        }
+
+        SJReader reader = new SJReader().SetData(JsonDataInvalid);
+        ReadWithTokens(reader, throwError: false);
+
+        reader.Reset();
+        ValidateResetState(reader);
+    }
+
+    // Other functionality
+    // Stacking
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void StateStacking()
+    {
+        const int PushOn = 1, PopOn = 2;
+        const string TestData = $@"{{
+    ""a"": true,
+    ""b"": [1, 2, 3, 4, {{ ""test"": true }}],
+    ""c"": false
+}}";
+
+        var r = FromString(TestData);
+        string? expectedKey = null;
+
+        // Pop after second key entry and expect second key again.
+        var v = r.Read();
+        Assert.AreEqual(SJType.Object, v.i.type);
+
+        for (int i = 0; i < PopOn && r.IterateObject(v, out var ok, out var ov); i++)
+        {
+            if (i == PushOn)
+            {
+                Assert.AreEqual(0, r.StateCount, "Expected no state to exist");
+                Assert.AreEqual(0, r.PushState(), "Expected state to be pushed in 0");
+                Assert.AreEqual(1, r.StateCount, "Expected one state to exist");
+                // For the next iteration, we expect the next key.
+                // (Could add PeekNextEntry [until certain type])
+                r.DiscardUntil(v.i.depth);                    // Discards until End with same depth of v.
+                expectedKey = new string(r.Read().Slice()); // IterateObject will get the last read key for the next iteration.
+            }
+            Console.WriteLine($"<{ok.TrySlice()}> = <{ov.TrySlice()}>");
+        }
+
+        Assert.AreEqual(1, r.StateCount);
+        Assert.AreEqual(0, r.PopState());
+        Assert.AreEqual(0, r.StateCount);
+
+        // Iterate the rest of the objects
+        for (int i = 0; r.IterateObject(v, out var ok, out var ov); i++)
+        {
+            if (i == 0) Assert.That.AreEqual(expectedKey, ok.Slice());
+            Console.WriteLine($"<{ok.TrySlice()}> = <{ov.TrySlice()}>");
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(16)]
+    [DataRow(SJConstants.MaxDepth)]
+    public void MaxStateStacking(int count)
+    {
+        var r = FromString(CreateMaxRecursiveString("{}", count - 1));
+        r.maxDepth = 0;
+        r.maxStateCount = count;
+
+        // Pop after second key entry and expect second key again.
+        var root = r.Read();
+        switch (root.i.type)
+        {
+            default:
+                Assert.Fail($"Did not expect type {root.i.type}");
+                return;
+
+            // We realistically can't reach "End" now
+            case SJType.Object:
+                // Assuming parameter evaluation in C# is deterministic and is left to right (so that the StateCount is the previous value, which is the pushed index)
+                // https://stackoverflow.com/a/7360045
+                Assert.AreEqual(r.StateCount, r.PushState(), "");     // depth = 1
+                while (r.IterateObject(root, out _, out var ov))
+                {
+                    Assert.AreEqual(r.StateCount, r.PushState(), "Expected push to be valid"); // depth = ..count
+                    root = ov;                                                                 // to move into reading the next value
+
+                    // Last object '{}' is ended immediately when IterateObject is called and
+                    // the depth decrements then increments by one, so catch that by comparing the depth
+                    // ... I told you, claude would have done comparatively less testing slop.
+                    if (r.S.Depth >= count) break;
+                }
+                break;
+        }
+
+        while (r.StateCount > 0)
+        {
+            // Off by one, this is because we start pushing state while inside the object.
+            // Correct behaviour is that it should decrement, some object related semantics that has required me to make this test slop.
+            int sc = r.StateCount;
+            Assert.AreEqual(Math.Min(count, sc + 1), r.S.Depth, "Depth does not match while popping.");
+            Assert.AreEqual(sc - 1, r.PopState(), "Index does not match to the popped value id.");
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(1)]
+    [DataRow(16)]
+    [DataRow(SJConstants.MaxDepth)]
+    public void InvalidStateStacking(int count)
+    {
+        var r = FromString("0");
+        r.maxStateCount = count;
+
+        // Stacking does not set error.
+        for (int i = 0; i < count; i++) r.PushState();
+        Assert.AreNotEqual(count, r.PushState(), "Expected to return an error value that isn't equal to the next expected value.");
+
+        for (int i = 0; i < count; i++) r.PopState();
+        Assert.AreNotEqual(0, r.PopState(), "Expected to return an error value that isn't equal to the next expected value.");
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("0")]
+    [DataRow("[1, 2, 3]")]
+    [DataRow(@"{""1"":1,""2"":2,""3"":3}")]
+    public void RecursiveMethodsFailOnInvalidValue(string data)
+    {
+        var r = FromString(data);
+        SJType[] vs = Enum.GetValues<SJType>();
+        if (!string.IsNullOrEmpty(data)) r.Read();    // Prime the reader so that the root is whatever. This isn't required.
+
+        // These methods do not throw, but return error values. They do not return any error cased Reader.
+        SJReader.Value d = default;
+        foreach (SJType t in vs.Where(v => v switch { SJType.Array => false, _ => true }))
+        {
+            d.i.type = t; // Do a little trickery
+            Assert.IsFalse(r.IterateArray(d, out var err1));
+            Assert.AreEqual(SJType.Error, err1.i.type);
+
+            Assert.IsFalse(r.IterateArrayEntries(d, out var err2));
+            Assert.AreEqual(SJType.Error, err2.i.type);
+        }
+
+        foreach (SJType t in vs.Where(v => v switch { SJType.Object => false, _ => true }))
+        {
+            d.i.type = t;
+            Assert.IsFalse(r.IterateObject(d, out var err1, out var err2));
+            Assert.AreEqual(SJType.Error, err1.i.type);
+            Assert.AreEqual(SJType.Error, err2.i.type);
+
+            Assert.IsFalse(r.IterateObjectEntries(d, out var err3));
+            Assert.AreEqual(SJType.Error, err3.i.type);
+        }
+
+        // both array and object are valid for this one
+        foreach (SJType t in vs.Where(v => v switch { SJType.Array or SJType.Object => false, _ => true }))
+        {
+            d.i.type = t;
+            Assert.IsFalse(r.PeekEntryCount(d, out _, out _));
+        }
+    }
+
+    // Peek + Peek comments / other entries
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    [DataRow(@"[]", null, 0, 0)]
+    [DataRow(@"{}", null, 0, 0)]
+    [DataRow(@"[1]", null, 1, 0)]
+    [DataRow(@"{ ""1"":1 }", null, 1, 0)]
+    [DataRow(@"[1, 2, 3]", null, 3, 0)]
+    [DataRow(@"[1,{""v"":0,""o"":{}},3]", null, 3, 0)]
+    [DataRow(@"[1,{""v"":0,""o"": /*m*/{""a"":24,""b"":[/* bla */],""c"":true/* blu */} }, 3, {}, {}, [[],[]]]", "m", 3, 1)]                      // Only first layer entries are peeked
+    [DataRow(@"[1,{""v"":0,""o"": /*m*/{(KeyType)""a"":24,""b"":(Type)[/* bla */],""c"":(Bool)true/* blu */} }, 3, {}, {}, [[],[]]]", "m", 3, 4)] // ↑
+    public void PeekEntryCount(string data, string marker, int values, int others)
+    {
+        // TODO : Test can be simplified
+        var r = FromString(data);
+        r.ThrowOnError = true;
+        r.allowTypes = true;
+
+        if (!string.IsNullOrEmpty(marker)) r.allowComments = true;
+
+        bool validatedMarker = false;
+        void Validate(SJReader.Value v)
+        {
+            switch (v.i.type)
+            {
+                case SJType.Comment:
+                    break;
+                case SJType.Array:
+                case SJType.Object:
+                    {
+                        Assert.IsTrue(r.PeekEntryCount(v, out int vc, out int oc), "Peek must succeed on recursive root values.");
+                        Assert.AreEqual(values, vc, "Value count mismatch, check arguments or code");
+                        Assert.AreEqual(others, oc, "Others count mismatch, check arguments or code");
+
+                        validatedMarker = true;
+                        break;
+                    }
+                default:
+                    {
+                        Assert.IsFalse(r.PeekEntryCount(v, out int _, out int _), "Peek must fail on non recursive root values.");
+
+                        validatedMarker = true;
+                        break;
+                    }
+            }
+        }
+        // Should read the rest to ensure that the state was reset correctly after peek.
+        void ReadWithMarker(SJReader r, SJReader.Value v, string m)
+        {
+            // Peek all elements if no marker.
+            bool nextMarker = string.IsNullOrEmpty(m);
+
+            switch (v.i.type)
+            {
+                default:
+                case SJType.Error:
+                    Assert.Fail($"Error or invalid type = '{v.i.type}'");
+                    break;
+                case SJType.End:
+                    break;
+                case SJType.Type:
+                case SJType.Null:
+                case SJType.String:
+                case SJType.Number:
+                case SJType.Key:
+                case SJType.Bool:
+                    if (!string.IsNullOrEmpty(m) && nextMarker && !validatedMarker)
+                    {
+                        Validate(v);
+                        // nextMarker = false;
+                    }
+                    break;
+                case SJType.Object:
+                    if (nextMarker && !validatedMarker)
+                    {
+                        Validate(v);
+                        nextMarker = false;
+                    }
+                    while (r.IterateObjectEntries(v, out var oe))
+                    {
+                        ReadWithMarker(r, oe, m);
+                    }
+                    break;
+                case SJType.Array:
+                    if (nextMarker && !validatedMarker)
+                    {
+                        Validate(v);
+                        nextMarker = false;
+                    }
+                    while (r.IterateArrayEntries(v, out var ae))
+                    {
+                        ReadWithMarker(r, ae, m);
+                    }
+                    break;
+                case SJType.Comment:
+                    if (nextMarker || validatedMarker)
+                    {
+                        break;
+                    }
+
+                    if (v.Slice().Trim().SequenceEqual(m))
+                    {
+                        // Next value will be the one to validate. It must be recursive.
+                        // nextMarker = true;
+                    }
+                    break;
+            }
+        }
+
+        for (var v = r.Read(); !r.S.ended; v = r.Read())
+        {
+            if (v.i.type == SJType.Comment) continue; // Comments outside of the root value is ignored
+
+            ReadWithMarker(r, v, marker);
+        }
+    }
+
+    // Discarding
+    static void TestDiscard(SJReader reader, string discardKey = JsonDataDiscardKey)
+    {
+        // Manual reading
+        ArgumentNullException.ThrowIfNull(reader);
+        reader.ThrowOnError = true;
+
+        var root = reader.Read();
+        while (reader.IterateObject(root, out SJReader.Value k, out SJReader.Value v))
+        {
+            if (k.Slice().Equals(discardKey, StringComparison.Ordinal))
+            {
+                Console.WriteLine($"Skipping very secret key '{k.Slice()}'");
+                continue;
+            }
+
+            switch (v.i.type)
+            {
+                default:
+                    Console.WriteLine($"{k.Slice()} : {v.Slice()}");
+                    break;
+
+                case SJType.Object:
+                    Console.WriteLine($"{k.Slice()} :");
+                    while (reader.IterateObject(v, out SJReader.Value k2, out SJReader.Value v2))
+                    {
+                        Console.WriteLine($"  {k2.Slice()} : {v2.Slice()}");
+                    }
+                    break;
+                case SJType.Array:
+                    Console.WriteLine($"{k.Slice()} :");
+                    while (reader.IterateArray(v, out SJReader.Value av))
+                    {
+                        Console.WriteLine($"  {av.Slice()}");
+                    }
+                    break;
+            }
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void Discard() => TestDiscard(new SJReader().SetData(JsonDataDiscard));
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void DiscardInvalid() => Assert.Throws<SJReader.ReaderException>(() => TestDiscard(new SJReader().SetData(JsonDataDiscardInvalid)));
+
+    // File tests
+    public static readonly Encoding JsonFileEncoding = Encoding.UTF8;
+    [TestMethod]
+    [Timeout(TestTimeouts.Mid)]
+    [DataRow(JsonFileValidName)]
+    public void FromFile(string name) => ReadWithTokens(FromStream(LoadAsmFile(name), JsonFileEncoding));
+    [TestMethod]
+    [Timeout(TestTimeouts.Long)]
+    [DataRow(JsonFileLargeName)]
+    [DataRow(JsonFileLargeMinName)]
+    public void FromVeryLargeFile(string name) => ReadWithTokens(FromStream(LoadAsmFile(name), JsonFileEncoding));
+    [TestMethod]
+    [Timeout(TestTimeouts.Mid)]
+    [DataRow(JsonFileInvalidBinary)]
+    [DataRow(JsonFileInvalidNoColon)]
+    [DataRow(JsonFileInvalidUnterminated)]
+    public void FromInvalidFile(string name) => Assert.Throws<SJReader.ReaderException>(() =>
+        ReadWithTokens(FromStream(LoadAsmFile(name), JsonFileEncoding))
+    );
+}

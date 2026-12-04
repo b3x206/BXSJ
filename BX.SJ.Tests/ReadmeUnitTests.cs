@@ -1,7 +1,7 @@
 ﻿using System.Globalization;
 using System.Numerics;
 
-namespace BX.SJ.Tests.Impl;
+namespace BX.SJ.Tests;
 
 [TestClass]
 public sealed class ReadmeUnitTests
@@ -83,7 +83,7 @@ public sealed class ReadmeUnitTests
         {
             // Enable pretty printing
             indentSize = 4,
-        };
+        }.SetData(SJBuffer.Allocated()); // Should create the target buffer
         using (writer.Object())
         {
             writer.WriteKeyString("X").Write(position.X);
@@ -94,12 +94,12 @@ public sealed class ReadmeUnitTests
         // Now deserialize it
         position = Vector3.Zero;
 
-        string data = writer.ReadData();
+        SJBuffer data = writer.DataBuffer;
         var reader = new SJReader().SetData(data);
         position = ReadVector3(reader, reader.Read());
 
         // Use ReadData to read the resulting string.
-        Console.WriteLine($"Saved Position : {data} | Read Position : {position} | Equals : {initialPosition == position}");
+        Console.WriteLine($"Saved Position : {new string(data.Data)} | Read Position : {position} | Equals : {initialPosition == position}");
 
         // -- Assertions
         Assert.AreEqual(initialPosition, position);

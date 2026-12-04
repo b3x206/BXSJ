@@ -42,12 +42,12 @@ public sealed class WriterUnitTests
 
         // Read resulting data
         {
-            string? data = writer.ReadData();
+            var data = writer.ReadData();
 
             // Validate
-            Assert.AreEqual(writer.S.count, data?.Length, $"Resulting writer counts must match. Non matching writer data: {data}");
+            Assert.HasCount(writer.S.count, data, $"Resulting writer counts must match. Non matching writer data: {data}");
             validator ??= new SJReader() { allowComments = true };
-            ReaderTester.ReadWithTokens(validator.SetData(data));
+            ReaderTester.ReadWithTokens(validator.SetData(new string(data)));
 
             // And show
             Console.WriteLine(data);
@@ -219,11 +219,11 @@ public sealed class WriterUnitTests
         {
             // Prefixes are auto determined, so explicitly disable those for the purposes of this test.
             writer.WriteLong(n, fmt, "");
-            Assert.AreEqual(n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.ReadData());
+            Assert.AreEqual(n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), new string(writer.ReadData()));
             writer.Reset();
 
             writer.WriteULong(un, fmt, "");
-            Assert.AreEqual(un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), writer.ReadData());
+            Assert.AreEqual(un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", ""), new string(writer.ReadData()));
             writer.Reset();
         }
     }
@@ -247,7 +247,9 @@ public sealed class WriterUnitTests
                 writer.WriteNull();
             }
 
-            Assert.AreEqual($"{{{n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.ReadData());
+            Assert.AreEqual(
+                $"{{{n.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}",
+                new string(writer.ReadData()));
             writer.Reset();
 
             using (writer.Object())
@@ -256,7 +258,9 @@ public sealed class WriterUnitTests
                 writer.WriteNull();
             }
 
-            Assert.AreEqual($"{{{un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}", writer.ReadData());
+            Assert.AreEqual(
+                $"{{{un.ToString(fmt, CultureInfo.InvariantCulture).Replace(",", "").Replace(" ", "")}:null}}",
+                new string(writer.ReadData()));
             writer.Reset();
         }
     }
@@ -308,7 +312,7 @@ public sealed class WriterUnitTests
             $"\"{E(Key2)}\":({Type2})\"{Value2}\"," +
             $"({Type3})\"{E(Key3)}\":(\"{E(Type4)}\")\"{E(Value3)}\"" +
             $"}}";
-        Assert.AreEqual(expectedData, writer.ReadData());
+        Assert.AreEqual(expectedData, new string(writer.ReadData()));
 
         // * Cannot write type after ended
         Assert.That.HasFlag(writer.S.expect, SJWriter.Expect.NotType);
@@ -344,11 +348,11 @@ public sealed class WriterUnitTests
 
             writer.Reset();
             writer.WriteComment(Comment, invalidPadChar);
-            Assert.AreEqual($"/*{Comment}*/", writer.ReadData(), InvalidPadMessage);
+            Assert.AreEqual($"/*{Comment}*/", new string(writer.ReadData()), InvalidPadMessage);
 
             writer.Reset();
             writer.WriteCommentLine(Comment, invalidPadChar);
-            Assert.AreEqual($"//{Comment}", writer.ReadData(), InvalidPadMessage);
+            Assert.AreEqual($"//{Comment}", new string(writer.ReadData()), InvalidPadMessage);
         }
         foreach (var validPadChar in Enumerable.Range(1, 127).Where(v => v != '\r' && v != '\n').Select(Convert.ToChar))
         {
@@ -356,11 +360,11 @@ public sealed class WriterUnitTests
 
             writer.Reset();
             writer.WriteComment(Comment, validPadChar);
-            Assert.AreEqual($"/*{validPadChar}{Comment}{validPadChar}*/", writer.ReadData(), ValidPadMessage);
+            Assert.AreEqual($"/*{validPadChar}{Comment}{validPadChar}*/", new string(writer.ReadData()), ValidPadMessage);
 
             writer.Reset();
             writer.WriteCommentLine(Comment, validPadChar);
-            Assert.AreEqual($"//{validPadChar}{Comment}", writer.ReadData(), ValidPadMessage);
+            Assert.AreEqual($"//{validPadChar}{Comment}", new string(writer.ReadData()), ValidPadMessage);
         }
     }
 
@@ -373,9 +377,11 @@ public sealed class WriterUnitTests
         writer.indentSize = 4;
         writer.ThrowOnError = true;
 
+#pragma warning disable MSTEST0032 // Assertion condition is always true
         writer.maxDepth = SJConstants.MaxDepth;
         const int halfDepth = SJConstants.MaxDepth / 2;
-        // Assert.AreNotEqual(0, halfDepth);
+        Assert.AreNotEqual(0, halfDepth);
+#pragma warning restore MSTEST0032 // Assertion condition is always true
         WriterTester.WriteTestDepth(writer, halfDepth);
     }
     [TestMethod]
@@ -445,7 +451,7 @@ public sealed class WriterUnitTests
 
         static string E(string d) => SJEscape.Escape(d);
         string expected = $"\"{E(Data)}\"";
-        Assert.AreEqual(expected, w.ReadData());
+        Assert.AreEqual(expected, new string(w.ReadData()));
 
         char[] data = new char[w.S.count];
         Assert.AreEqual(data.Length, w.S.count);
@@ -487,7 +493,7 @@ public sealed class WriterUnitTests
         //else
         {
             // Reading written data must equal written count
-            Assert.AreEqual(writer.S.count, writer.ReadData().Length);
+            Assert.HasCount(writer.S.count, writer.ReadData());
         }
     }
 
@@ -620,10 +626,9 @@ public sealed class WriterUnitTests
             Assert.IsTrue((bool)writer.WriteKey(Key2).WriteLong(Val2, Val2Fmt), "Write must be successful.");
         }
         Assert.That.IsNullOrEmpty(writer.Error, "Error must be null");
-
         {
             // Ensure rollback of data works properly for the writer and that it correctly truncates.
-            string data = writer.ReadData();
+            string data = new(writer.ReadData());
             string expected = $@"{{""{Key1}"":""{SJEscape.Escape(write, writer.asciiOnly)}"",""{Key2}"":{Val2Prefix}{Val2.ToString(Val2Fmt)}}}";
             Assert.AreEqual(expected, data);
         }

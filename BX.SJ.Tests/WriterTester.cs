@@ -499,7 +499,7 @@ public static class WriterTester
             foreach (var newlineAfterMl in new[] { true, false })
             {
                 writer.Write(v, ws: ws);
-                Assert.AreEqual(s, writer.ReadData());
+                Assert.That.AreEqual(s, writer.ReadData());
                 WriteMustFailAfter(writer);
                 writer.Reset();
             }
@@ -559,7 +559,7 @@ public static class WriterTester
                 writer.WriteCommentLine(C3, Pad);
 
                 // Depth=0 writes now work like "pretty print", if printing line.
-                Assert.AreEqual($"//{Pad}{C1}\n{s}\n/*{Pad}{C2}{Pad}*/{(writer.indentSize > 0 ? "\n" : "")}//{Pad}{C3}", writer.ReadData());
+                Assert.That.AreEqual($"//{Pad}{C1}\n{s}\n/*{Pad}{C2}{Pad}*/{(writer.indentSize > 0 ? "\n" : "")}//{Pad}{C3}", writer.ReadData());
                 WriteMustFailAfter(writer);
                 writer.Reset();
             }
