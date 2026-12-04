@@ -46,8 +46,8 @@ public sealed class WriterUnitTests
 
             // Validate
             Assert.HasCount(writer.S.count, data, $"Resulting writer counts must match. Non matching writer data: {data}");
-            validator ??= new SJReader() { allowComments = true };
-            ReaderTester.ReadWithTokens(validator.SetData(new string(data)));
+            validator ??= new SJReader();
+            ReaderTester.ReadWithTokensJSC(validator.SetData(new string(data)), jsc: true);
 
             // And show
             Console.WriteLine(data);
@@ -68,7 +68,7 @@ public sealed class WriterUnitTests
         }
     }
     [TestMethod]
-    //[Timeout(TestTimeouts.Short)]
+    [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(WriteConfigs))]
     public void Write(int indent, WriteTestType type)
     {
@@ -85,7 +85,8 @@ public sealed class WriterUnitTests
         TestWriteWith(writer, reader, type switch
         {
             WriteTestType.Comments => static (w) => WriterTester.WriteTestComments(w),
-            WriteTestType.CommentsMatrix => static (w) => { WriterTester.WriteTestCommentMatrix(w); return true; },
+            WriteTestType.CommentsMatrix => static (w) => { WriterTester.WriteTestCommentMatrix(w); return true; }
+            ,
             _ => static (w) => WriterTester.WriteTest(w),
         });
     }
@@ -454,7 +455,8 @@ public sealed class WriterUnitTests
         Assert.AreEqual(expected, new string(w.ReadData()));
 
         char[] data = new char[w.S.count];
-        Assert.AreEqual(data.Length, w.S.count);
+        Assert.AreEqual(expected.Length, w.S.count);
+        Assert.IsTrue(w.ReadDataInto(data));
         Assert.AreEqual(expected, new string(data));
     }
 
@@ -475,26 +477,8 @@ public sealed class WriterUnitTests
             }
         }
 
-        //if (!writer.Data.CanRead)
-        //{
-        //    try
-        //    {
-        //        writer.ReadData();
-        //    }
-        //    catch (NotSupportedException ex)
-        //    {
-        //        Console.WriteLine($"Caught false Data.CanRead exception '{ex}'");
-        //    }
-        //    catch (InvalidOperationException ex)
-        //    {
-        //        Console.WriteLine($"Caught false Data.CanRead exception '{ex}'");
-        //    }
-        //}
-        //else
-        {
-            // Reading written data must equal written count
-            Assert.HasCount(writer.S.count, writer.ReadData());
-        }
+        // Reading written data must equal written count
+        Assert.HasCount(writer.S.count, writer.ReadData());
     }
 
     [TestMethod]

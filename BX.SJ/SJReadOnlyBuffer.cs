@@ -179,8 +179,6 @@ namespace BX.SJ
         }
 
         public static implicit operator SJReadOnlyBuffer(string s) => new SJReadOnlyBuffer(s);
-        // Use the SJBuffer based operator instead
-        // static implicit operator SJReadOnlyBuffer(SJBuffer s) => new SJReadOnlyBuffer(s);
         public static explicit operator SJReadOnlyBuffer(char[] c) => new SJReadOnlyBuffer(c, true);
     }
 }

@@ -1,4 +1,5 @@
 ﻿#pragma warning disable IDE0057
+#pragma warning disable IDE1006
 using BX.SJ.Collections;
 using System;
 using System.Buffers;
@@ -418,6 +419,12 @@ namespace BX.SJ
         {
             Error = error;
             return Self();
+        }
+
+        public SJWriter() { }
+        public SJWriter(SJBuffer buffer)
+        {
+            _buffer = buffer ?? throw new ArgumentNullException(nameof(buffer));
         }
 
         // The base writers
@@ -1386,3 +1393,4 @@ namespace BX.SJ
     }
 }
 #pragma warning restore IDE0057
+#pragma warning restore IDE1006

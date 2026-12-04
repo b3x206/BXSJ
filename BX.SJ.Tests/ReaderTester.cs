@@ -595,7 +595,7 @@ public static class ReaderTester
             ReadInnerTokens(sb, reader, root, throwError);
         }
     }
-    public static StringBuilder ReadWithTokens(SJReader r, bool jsc = false, bool throwError = true)
+    public static StringBuilder ReadWithTokensJSC(SJReader r, bool jsc = false, bool throwError = true)
     {
         ArgumentNullException.ThrowIfNull(r, nameof(r));
         r.allowComments = jsc;
@@ -639,7 +639,7 @@ public static class ReaderTester
         r.allowTrailingComma = trailingComma;
         r.allowTypes = types;
 
-        return ReadWithTokens(r, comments, throwError: true);
+        return ReadWithTokensJSC(r, comments, throwError: true);
     }
     public static StringBuilder ReadBXSJ(
         SJReader r, bool indents = false, bool typePrefix = false,

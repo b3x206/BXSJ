@@ -14,6 +14,12 @@ namespace BX.SJ
         public enum Type
         {
             // These aren't required to be supported by the SJWriter..
+            // Implement the following if adding type:
+            // * length
+            // * sliceable?
+            // * append char + ReadOnlySpan<char>
+            // * to ReadOnlySpan<char>
+
             StringBuilder,
             CharArray,
             PooledCharArray,
@@ -39,7 +45,7 @@ namespace BX.SJ
                     // Truncation is allowed
                     case Type.CharArray:
                     case Type.PooledCharArray:
-                        if (value > Capacity) ResizeTo(value);
+                        if (value > Capacity) Grow(value);
                         _length = value;
                         break;
                     case Type.StringBuilder:
@@ -60,7 +66,7 @@ namespace BX.SJ
             set
             {
                 CheckDisposed();
-                ResizeTo(value);
+                Grow(value);
             }
         }
         public int Version { get; private set; }
@@ -76,7 +82,10 @@ namespace BX.SJ
         private readonly bool pooledSbCache;
         private bool invalidSbCache = true;
         private StringBuilder sb;
-        [EditorBrowsable(EditorBrowsableState.Advanced)]
+        /// <summary>
+        /// Prefer to use this method only if you have checked the type and need to unbox it.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         public StringBuilder SB => type switch
         {
             Type.StringBuilder => sb,
@@ -111,7 +120,7 @@ namespace BX.SJ
                         if (invalidSbCache)
                         {
                             // Nullable behaves like NaN, rather than zero.
-                            if ((arrData?.Length ?? 0) < sb.Length) AllocateTo(ref arrData, sb.Length, pooledSbCache);
+                            if ((arrData?.Length ?? 0) < sb.Length) Allocate(ref arrData, sb.Length, pooledSbCache);
                             sb.CopyTo(0, arrData, sb.Length);
                             invalidSbCache = false;
                         }
@@ -187,7 +196,7 @@ namespace BX.SJ
 
             // ↓ If you know math beyond primary grade level, please simplify
             int excess = (int)((Capacity - Length) * percent);
-            ResizeTo(Capacity - excess);
+            Grow(Capacity - excess);
 
             // Also trim StringBuilder cache if it exists
             // This generally happens post reset or when Length is changed.
@@ -198,13 +207,13 @@ namespace BX.SJ
                     {
                         int cacheCapacity = arrData.Length;
                         int cacheExcess = (int)((cacheCapacity - Length) * percent);
-                        ResizeTo(ref arrData, cacheCapacity - cacheExcess, pooledSbCache);
+                        Grow(ref arrData, cacheCapacity - cacheExcess, pooledSbCache);
                     }
                     break;
             }
         }
 
-        private void AllocateTo(ref char[] buffer, int size, bool rented)
+        private void Allocate(ref char[] buffer, int size, bool rented)
         {
             if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
@@ -226,10 +235,9 @@ namespace BX.SJ
                 buffer = new char[size];
             }
         }
-        private int ResizeTo(ref char[] buffer, int size, bool rented)
+        private int Grow(ref char[] buffer, int size, bool rented)
         {
-            Console.WriteLine($"ResizeTo : Capacity:{Capacity}, Length:{Length}, s:{size}, r:{rented}");
-            if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
+            if (Length > size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
 
             if (rented)
@@ -253,7 +261,7 @@ namespace BX.SJ
 
             return size;
         }
-        private int ResizeTo(int size)
+        private int Grow(int size)
         {
             switch (type)
             {
@@ -263,9 +271,9 @@ namespace BX.SJ
                     sb.Capacity = size;
                     return size;
                 case Type.CharArray:
-                    return ResizeTo(ref arrData, size, false);
+                    return Grow(ref arrData, size, false);
                 case Type.PooledCharArray:
-                    return ResizeTo(ref arrData, size, true);
+                    return Grow(ref arrData, size, true);
             }
         }
 
@@ -273,9 +281,7 @@ namespace BX.SJ
         {
             CheckDisposed();
 
-            size += Length;
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Exceeded maximum capacity", nameof(size));
-
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -287,7 +293,7 @@ namespace BX.SJ
                     {
                         size = Math.Max(Capacity * 2, size);
                         if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
-                        ResizeTo(size);
+                        Grow(size);
                     }
                     break;
                 case Type.PooledCharArray:
@@ -295,7 +301,7 @@ namespace BX.SJ
                     {
                         size = Math.Max(Capacity * 2, size);
                         if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
-                        ResizeTo(size);
+                        Grow(size);
                     }
                     break;
             }
@@ -341,7 +347,7 @@ namespace BX.SJ
 
         public void Append(char data)
         {
-            EnsureCapacity(1);
+            EnsureCapacity(Length + 1);
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -351,6 +357,7 @@ namespace BX.SJ
                     break;
                 case Type.CharArray:
                 case Type.PooledCharArray:
+                    EnsureCapacity(_length + 1);
                     arrData[_length++] = data;
                     break;
             }
@@ -361,7 +368,7 @@ namespace BX.SJ
             CheckDisposed();
 
             int dl = data.Length;
-            EnsureCapacity(dl);
+            EnsureCapacity(Length + dl);
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -385,12 +392,13 @@ namespace BX.SJ
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
-                case Type.StringBuilder: throw new NotSupportedException("Sliceability must be supported to allow buffer reserving");
+                case Type.StringBuilder:
+                    throw new NotSupportedException("Sliceability must be supported to allow buffer reserving");
                 case Type.CharArray:
                 case Type.PooledCharArray:
                     try
                     {
-                        EnsureCapacity(size);
+                        EnsureCapacity(_length + size);
                         return arrData.AsSpan(_length, size);
                     }
                     finally

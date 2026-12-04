@@ -22,9 +22,14 @@ public sealed class BufferUnitTests
     // * Large data writing
 
     [TestMethod]
+    [DataRow("Hello world!")]
     [DynamicData(nameof(TestData.BxsjDatas), typeof(TestData))]
     [DynamicData(nameof(TestData.JsonDatas), typeof(TestData))]
-    [DynamicData(nameof(TestData.StringDatas), typeof(TestData))]
+    [DynamicData(
+        nameof(TestData.StringDatas), typeof(TestData),
+        DynamicDataDisplayName = nameof(TestData.StringDatasDisplayName),
+        DynamicDataDisplayNameDeclaringType = typeof(TestData)
+    )]
     public void WriteData(string data)
     {
         foreach (var buffer in CreateAllBufferTypes()) using (buffer)

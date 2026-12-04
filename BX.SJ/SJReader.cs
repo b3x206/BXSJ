@@ -235,10 +235,10 @@ namespace BX.SJ
                 return data.Slice(i.start, Length);
             }
 
-            public readonly bool HasBuffer => !buffer.IsValid;
+            public readonly bool HasBuffer => buffer.IsValid;
             public readonly BufferValue ToBufferValue()
             {
-                if (!HasBuffer) throw new InvalidOperationException("This is likely a Span-only SJReader value, which cannot be moved to heap beside copying.");
+                if (!HasBuffer) throw new InvalidOperationException("This is likely a Span-only SJReader value, which cannot be moved to heap besides copying.");
                 return i.ToBufferValue(buffer);
             }
             public static explicit operator BufferValue(Value v) => v.ToBufferValue();
@@ -319,6 +319,7 @@ namespace BX.SJ
                 _error = null;
                 readValueCount = 0;
                 current = 0;
+                expect = Expect.None;
             }
             public override readonly string ToString()
             {
@@ -490,6 +491,12 @@ namespace BX.SJ
         public void ThrowError()
         {
             throw new ReaderException(this);
+        }
+
+        public SJReader() { }
+        public SJReader(SJReadOnlyBuffer buffer)
+        {
+            _buffer = buffer;
         }
 
         /// <summary>
