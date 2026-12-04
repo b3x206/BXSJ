@@ -135,7 +135,10 @@ public sealed class ReaderUnitTests
         foreach (string type in BxsjTypeDatas.Select(v => v[0]))
         {
             string readerData = $"{type}{data}"; // Read with tokens ignores whitespace
-            Assert.AreEqual(readerData, ReadBXSJWithTokens(FromString(readerData)).ToString());
+            Console.WriteLine($"Expected : {readerData}");
+
+            string result = ReadBXSJWithTokens(FromString(readerData)).ToString();
+            Assert.AreEqual(readerData, result);
         }
     }
 
@@ -466,7 +469,7 @@ Fields + Properties available : {fieldsAndProperties}");
         {
             Assert.That.IsNullOrEmpty(r.Error, "Error state must reset on Reset");
             Assert.AreEqual(0, r.S.current, "Reader position must be zero after reset");
-            Assert.AreEqual(0, r.S.Depth, "Reader depth must be zero after reset");
+            Assert.AreEqual(0, r.S.depth, "Reader depth must be zero after reset");
             Assert.AreEqual(0U, r.S.readValueCount, "Total value count must be zero after reset");
             Assert.AreEqual(SJReader.Expect.None, r.S.expect, "Reader expectation must be none for root");
             Assert.IsFalse(r.S.ended, "Reader finish state must be false");
@@ -557,7 +560,7 @@ Fields + Properties available : {fieldsAndProperties}");
                     // Last object '{}' is ended immediately when IterateObject is called and
                     // the depth decrements then increments by one, so catch that by comparing the depth
                     // ... I told you, claude would have done comparatively less testing slop.
-                    if (r.S.Depth >= count) break;
+                    if (r.S.depth >= count) break;
                 }
                 break;
         }
@@ -567,7 +570,7 @@ Fields + Properties available : {fieldsAndProperties}");
             // Off by one, this is because we start pushing state while inside the object.
             // Correct behaviour is that it should decrement, some object related semantics that has required me to make this test slop.
             int sc = r.StateCount;
-            Assert.AreEqual(Math.Min(count, sc + 1), r.S.Depth, "Depth does not match while popping.");
+            Assert.AreEqual(Math.Min(count, sc + 1), r.S.depth, "Depth does not match while popping.");
             Assert.AreEqual(sc - 1, r.PopState(), "Index does not match to the popped value id.");
         }
     }

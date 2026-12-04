@@ -56,8 +56,8 @@ namespace BX.SJ
             int c = 0;
             while (
                 (maxStride <= 0 || c++ < maxStride) &&
-                i < chars.Length && char.IsWhiteSpace(chars[i++])
-            ) ;
+                i < chars.Length && char.IsWhiteSpace(chars[i])
+            ) i++;
             return (maxStride <= 0 || c < maxStride) && i < chars.Length;
         }
     }

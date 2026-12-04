@@ -16,16 +16,17 @@ This branch (`devel`) is where development is done, before getting packed into "
 _(all tests pass, benchmarks are consistent, slightly worse or slightly improved and it doesn't regress too much)_ <br>
 
 ## TODO
-* [ ] Exclusively use `ReadOnlySpan<char>` for `SJReader`.
-  * [ ] Require `ReadOnlySpan<char>` for `Read()`
-  * [ ] Turn `SJReader.Value` into a `ref struct` containing reference to the written value
-* [ ] Add maximum contiguous token length to `SJReader` (for everything, capture size cannot exceed a certain size)
-* [ ] Exclusively use provided `Span<char>` buffer (better if stored in the heap or using a shared buffer..) for `SJWriter`.
-  * [ ] If the `Span<char>` that is to be provided is a heap buffer, we can use `SetData` or a generic heap resource that is Span-like (`Memory<char>`, but that has low performance and could be non-contiguous).
-  * [ ] OR Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..
+* [X] ~~Exclusively~~ use `ReadOnlySpan<char>` for `SJReader`.
+  * [X] Require `ReadOnlySpan<char>` for `Read()`
+  * [X] Turn `SJReader.Value` into a `ref struct` containing reference to the written value
+* [X] Add maximum contiguous token length to `SJReader` (for everything, capture size cannot exceed a certain size)
+* [X] `SJReader` : Exclusively use provided `Span<char>` buffer (better if stored in the heap or using a shared buffer..) for `SJWriter`.
+  * [X] If the `Span<char>` that is to be provided is a heap buffer, we can use `SetData` or a generic heap resource that is Span-like (`Memory<char>`, but that has low performance and could be non-contiguous).
+  * [X] ~~OR Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..~~
 * [ ] Unit tests for
   * [ ] `SJBuffer` / `SJReadOnlyBuffer`
-  * [ ] Span writing
+  * [ ] Span reading
+  * [X] ~~Span writing~~
 ## Examples
 
 ### Reader

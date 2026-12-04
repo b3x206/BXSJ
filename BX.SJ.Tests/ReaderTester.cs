@@ -351,8 +351,8 @@ public static class ReaderTester
                 {
                     // Should be able to quit the loop. Note that Ended will also be marked on a case of error.
                     // https://learn.microsoft.com/en-us/dotnet/api/system.runtime.compilerservices.interpolatedstringhandlerattribute
-                    // not supported in .NET standard 2.1
-                    Console.WriteLine($"Error | Exiting {root.ToString()} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
+                    // not supported in .NET standard 2.1. Just use 'i' field
+                    Console.WriteLine($"Error | Exiting {root.i} -- Ended:{reader.S.ended}, Error: '{reader.Error}'");
                     if (throwError)
                     {
                         reader.ThrowError();
@@ -635,12 +635,11 @@ public static class ReaderTester
         bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true)
     {
         ArgumentNullException.ThrowIfNull(r, nameof(r));
-        r.allowComments = comments;
         r.allowOtherKeyTypes = otherKeys;
         r.allowTrailingComma = trailingComma;
         r.allowTypes = types;
 
-        return ReadWithTokens(r, throwError: true);
+        return ReadWithTokens(r, comments, throwError: true);
     }
     public static StringBuilder ReadBXSJ(
         SJReader r, bool indents = false, bool typePrefix = false,

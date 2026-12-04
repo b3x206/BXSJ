@@ -10,6 +10,7 @@ namespace BX.SJ
 
     public sealed class SJBuffer : IDisposable
     {
+        // TODO : This one is broken in a way that it breaks Writer.
         public enum Type
         {
             // These aren't required to be supported by the SJWriter..
@@ -59,7 +60,6 @@ namespace BX.SJ
             set
             {
                 CheckDisposed();
-
                 ResizeTo(value);
             }
         }
@@ -228,6 +228,7 @@ namespace BX.SJ
         }
         private int ResizeTo(ref char[] buffer, int size, bool rented)
         {
+            Console.WriteLine($"ResizeTo : Capacity:{Capacity}, Length:{Length}, s:{size}, r:{rented}");
             if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
 
@@ -252,7 +253,6 @@ namespace BX.SJ
 
             return size;
         }
-
         private int ResizeTo(int size)
         {
             switch (type)
@@ -268,11 +268,12 @@ namespace BX.SJ
                     return ResizeTo(ref arrData, size, true);
             }
         }
-        public int EnsureRemaining(int size)
+
+        public void EnsureCapacity(int size)
         {
             CheckDisposed();
 
-            size += _length;
+            size += Length;
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Exceeded maximum capacity", nameof(size));
 
             switch (type)
@@ -298,7 +299,6 @@ namespace BX.SJ
                     }
                     break;
             }
-            return size;
         }
 
         public void CopyTo(Span<char> array, int index = 0)
@@ -341,7 +341,7 @@ namespace BX.SJ
 
         public void Append(char data)
         {
-            EnsureRemaining(1);
+            EnsureCapacity(1);
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -361,7 +361,7 @@ namespace BX.SJ
             CheckDisposed();
 
             int dl = data.Length;
-            EnsureRemaining(dl);
+            EnsureCapacity(dl);
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -388,10 +388,16 @@ namespace BX.SJ
                 case Type.StringBuilder: throw new NotSupportedException("Sliceability must be supported to allow buffer reserving");
                 case Type.CharArray:
                 case Type.PooledCharArray:
-                    int current = _length;
-                    _length += EnsureRemaining(size);
-                    unchecked { Version++; }
-                    return arrData.AsSpan(current);
+                    try
+                    {
+                        EnsureCapacity(size);
+                        return arrData.AsSpan(_length, size);
+                    }
+                    finally
+                    {
+                        _length += size;
+                        unchecked { Version++; }
+                    }
             }
         }
         public void Clear()

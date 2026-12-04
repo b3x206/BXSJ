@@ -1,4 +1,4 @@
-﻿#pragma warning disable IDE0057 // ***** does not support System.Range
+﻿#pragma warning disable IDE1006
 using BX.SJ.Collections;
 using System;
 using System.ComponentModel;
@@ -100,7 +100,7 @@ namespace BX.SJ
             public SJTypeVariant variant;
             public int start, end;
             /// <summary>
-            /// <see cref="State.Depth"/> of the <see cref="reader"/> while this Value was being created.
+            /// <see cref="State.depth"/> of the <see cref="reader"/> while this Value was being created.
             /// <br>If this is a <see cref="SJType.Object"/> or <see cref="SJType.Array"/>,
             /// this is one higher than the actual depth that this entry was started on.</br>
             /// </summary>
@@ -285,7 +285,7 @@ namespace BX.SJ
 
             [EditorBrowsable(EditorBrowsableState.Never)]
             public string _error;
-            public int Depth
+            public int depth
             {
                 readonly get => stack.Count;
                 internal set => stack.Count = value;
@@ -299,7 +299,7 @@ namespace BX.SJ
             public bool ended;
 
             public SJValueStack<Stacked> stack;
-            public readonly bool HasStackValues => Depth > 0;
+            public readonly bool HasStackValues => depth > 0;
 
             public readonly void CopyTo(ref State s)
             {
@@ -318,10 +318,11 @@ namespace BX.SJ
                 ended = false;
                 _error = null;
                 readValueCount = 0;
+                current = 0;
             }
             public override readonly string ToString()
             {
-                return $"depth={Depth}, top={{{stack.PeekValue()}}}";
+                return $"depth={depth}, top={{{stack.PeekValue()}}}";
             }
         }
 
@@ -600,7 +601,7 @@ namespace BX.SJ
                         escaped = !escaped;
                         break;
                     case '"':
-                        if (!escaped) goto _Return;
+                        if (!escaped) return S.current++;
                         escaped = false;
                         break;
 
@@ -610,9 +611,6 @@ namespace BX.SJ
                         break;
                 }
             }
-
-        _Return:
-            return S.current;
         }
         private int GetNumberRange(ReadOnlySpan<char> data, out SJTypeVariant variant)
         {
@@ -622,22 +620,19 @@ namespace BX.SJ
             if (ch != '-' && !char.IsDigit(ch)) return WithError(-1, "Called ValidateStringLiteral without reaching digit or '-'.");
 #endif
             bool first = true;
-            for (int l = 0; S.current < data.Length; ch = data.AtUpper(S.current++), first = false)
+            for (int l = 0; S.current < data.Length; ch = data.AtUpper(S.current), first = false)
             {
                 if (maxDataLength > 0 && ++l > maxDataLength)
                 {
                     return WithError(-1, "Exceeded data length limit per value.");
                 }
-
                 if (!IsNumberContinuation(ch, out var foundOn))
                 {
                     break;
                 }
 
-                // Not super accurate, but will do.
-                // Theoretically we can check number literal validity this way,
-                // but whatever that's many more state to the larpmata.
-                // The hex and scientific notation can be confused, so this is checked.
+                S.current++;
+                // Not super accurate in terms of the numbers it accepts, but will do.
                 switch (variant)
                 {
                     case SJTypeVariant.None:
@@ -695,21 +690,21 @@ namespace BX.SJ
                 default:
                     return WithError((-1, -1), $"Unexpected comment token '{Tk(ch)}', expected '/ or *' to start a comment.");
             }
-
-            int firstNonWs = start = S.current;
-            int lastNonWs = S.current;
-            int endState = 0, lastNonWsState = 0;
+            S.current++;
 
             // \s*(.*)\s*(*/|\n)
-            ch = data.AtUpper(++S.current);
+            int endState = 0;
+            start = S.current;
             while (S.current < data.Length)
             {
+                ch = data.AtUpper(S.current);
                 switch (variant)
                 {
                     case SJTypeVariant.SingleComment:
                         switch (ch)
                         {
                             case '\n':
+                                endState++;
                                 goto _BreakOuter;
                             default:
                                 break;
@@ -719,60 +714,45 @@ namespace BX.SJ
                         switch (ch)
                         {
                             case '*':
-                                endState++;
-
-                                switch (endState)
+                                switch (++endState)
                                 {
                                     case 1: // *
-                                        lastNonWsState = lastNonWs;
-                                        lastNonWs = S.current;
                                         goto _MainLoopContinue;
                                 }
                                 break;
                             case '/':
-                                endState++;
-
-                                switch (endState)
+                                switch (++endState)
                                 {
                                     case 2: // */
-                                        lastNonWs = lastNonWsState; // This is set to the revertable one
                                         goto _BreakOuter;
                                 }
                                 break;
                         }
                         break;
                     default:
-                        Error = $"Unknown comment variant {variant}";
-                        return (-1, -1);
+                        return WithError((-1, -1), $"Unknown comment variant {variant}");
                 }
                 endState = 0;
-                if (!char.IsWhiteSpace(ch))
-                {
-                    if (firstNonWs == start)
-                    {
-                        firstNonWs = S.current;
-                    }
-                    lastNonWs = S.current;
-                }
 
             _MainLoopContinue:
                 S.current++;
             }
         _BreakOuter:
-            start = firstNonWs;  // Start is already inclusive
-            end = lastNonWs + 1; // End has to be inclusive of the last non-ws character.
+            // A second iteration is possible now to trim the result.
+            end = S.current++;
             switch (variant)
             {
-                default:
+                case SJTypeVariant.SingleComment:
+                    if (endState == 1) end -= 1; // Ended with '\n'
                     break;
                 case SJTypeVariant.MultiComment:
-                    if (endState != 2)
-                    {
-                        Error = "Unclosed multi line comment, expected '*/'";
-                        return (-1, -1);
-                    }
+                    if (endState != 2) return WithError((-1, -1), "Unclosed multi line comment, expected '*/'");
+                    end -= 2;
                     break;
             }
+            // End has to be inclusive of the last non-ws character.
+            while (start != end && start < data.Length && char.IsWhiteSpace(data[start])) start++;
+            while (start != end && end > 0 && char.IsWhiteSpace(data[end - 1])) end--;
 
             return (start, end);
         }
@@ -799,24 +779,25 @@ namespace BX.SJ
                 variant = SJTypeVariant.TypeString;
                 end = GetStringLiteralRange(data);
                 if (end < 0) return (-1, -1);     // An error was already set
-
-                S.current++;
             }
             else
             {
                 start = S.current;
                 variant = SJTypeVariant.TypeLiteral;
-                if (S.current < data.Length) // needed, for doesn't check cond unless initial is executed
+                int l = 0;
+                while (S.current < data.Length)
                 {
-                    int l = 0;
-                    for (
-                        char c = data[S.current];
-                        IsTypeLiteralContinuation(c) && S.current < data.Length;
-                        c = data[S.current++]
-                    )
+                    char c = data[S.current];
+                    if (!IsTypeLiteralContinuation(c))
                     {
-                        if (maxDataLength > 0 && ++l > maxDataLength) return WithError((-1, -1), "Type literal exceeded maximum length");
+                        break;
                     }
+                    if (maxDataLength > 0 && ++l > maxDataLength)
+                    {
+                        return WithError((-1, -1), "Type literal exceeded maximum length");
+                    }
+
+                    S.current++;
                 }
                 end = S.current;
 
@@ -830,7 +811,7 @@ namespace BX.SJ
             data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace);
 
             // Must end with ')'
-            if (data.AtUpper(S.current) != ')')
+            if (data.AtUpper(S.current++) != ')')
             {
                 Error = "Unclosed type literal";
                 return (-1, -1);
@@ -846,20 +827,18 @@ namespace BX.SJ
         /// <returns><see langword="true"/> if the state is valid, otherwise you should yield back to top.</returns>
         private bool UpdateState(ref Value v)
         {
-            bool hasStacked = S.HasStackValues;
-            if (!hasStacked)
+            switch (v.i.type)
             {
-                S.expect |= Expect.NotType; // Any type of entry 
-                return true;
+                case SJType.Comment:
+                    return true;
             }
 
-            if (v.i.type == SJType.Comment)
+            if (!S.HasStackValues)
             {
+                // Any type of root entry
+                S.expect |= Expect.NotType;
                 return true;
             }
-
-            // TODO : Must be aware whether if the state was just popped.
-            Console.WriteLine($"Updating value : {v.i} / {new string(v.TrySlice())}");
 
             ref State.Stacked cs = ref S.stack.PeekValue();
             switch (cs.type)
@@ -888,25 +867,23 @@ namespace BX.SJ
                         v.i.type = SJType.Key;
                         S.lastKey = v.i;
 
-                        S.expect &= ~(Expect.Key | Expect.NotType);
-                        S.expect |= Expect.Colon;
-                        Console.WriteLine($"Promoted value : {v.i} to key : {new string(v.TrySlice())}");
+                        S.expect &= ~Expect.Key;
+                        S.expect |= Expect.Colon | Expect.NotType;
                     }
                     else
                     {
                         cs.count++;
                         if (maxEntryCount > 0 && cs.count > maxEntryCount)
                             return WithError(false, "Exceeded maximum entry count within object");
-                        S.expect &= ~(Expect.Colon | Expect.NotType);
-                        S.expect |= Expect.Comma | Expect.Key;
+                        S.expect &= ~Expect.Colon;
+                        S.expect |= Expect.Comma | Expect.Key | Expect.NotType;
                     }
                     break;
                 case SJType.Array:
                     cs.count++;
                     if (maxEntryCount > 0 && cs.count > maxEntryCount)
                         return WithError(false, "Exceeded maximum entry count within object");
-                    S.expect &= ~Expect.NotType;
-                    S.expect |= Expect.Comma;
+                    S.expect |= Expect.Comma | Expect.NotType;
                     break;
                 default:
                     return WithError(false, $"Invalid S.current state type {cs.type}");
@@ -952,7 +929,7 @@ namespace BX.SJ
                 result.i.depth = 0;
                 return result;
             }
-            if (maxDepth > 0 && S.Depth > maxDepth)
+            if (maxDepth > 0 && S.depth > maxDepth)
             {
                 Error = $"Exceeded maximum depth {maxDepth}";
                 goto _Top;
@@ -970,7 +947,7 @@ namespace BX.SJ
                 result.i.start = result.i.end = S.current;
                 result.i.depth = 0;
                 S.ended = true;
-                if (S.Depth > 0)
+                if (S.depth > 0)
                 {
                     Error = S.stack.PeekValue().type switch
                     {
@@ -1044,7 +1021,7 @@ namespace BX.SJ
                             goto _Top;
                         }
 
-                        S.expect &= ~Expect.Comma;
+                        S.expect &= ~(Expect.Comma | Expect.NotType);
                     }
                     else
                     {
@@ -1058,6 +1035,7 @@ namespace BX.SJ
                     Error = "Unexpected ':' or ',' in nothing";
                 }
 
+                S.current++;
                 goto _Top;
             }
             // Parse: Type (literal or something else). Treated sort of like a comment.
@@ -1096,7 +1074,7 @@ namespace BX.SJ
                 result.i.type = SJType.End;
                 // Validate last state and update "topmost S.current state"
                 var st = S.stack.PopValue();
-                if (S.Depth < 0 || st.type != ((ch == '}') ? SJType.Object : SJType.Array))
+                if (S.depth < 0 || st.type != ((ch == '}') ? SJType.Object : SJType.Array))
                 {
                     Error = (ch == '}') ? "Stray '}'" : "Stray ']'";
                     goto _Top;
@@ -1108,7 +1086,8 @@ namespace BX.SJ
                 }
                 result.i.end = S.current++;
 
-                // TODO : Must update state according to top state as that was implicit.
+                // Must update state according to top state as that was implicit.
+
                 var top = S.stack.PeekValue();
                 if (top.count > 0) S.expect = Expect.Comma;
                 switch (top.type)
@@ -1138,16 +1117,18 @@ namespace BX.SJ
             {
                 bool isObject = ch == '{';
                 result.i.type = isObject ? SJType.Object : SJType.Array;
-                S.stack.PushValue(result.i.type);
-                S.expect = isObject ? Expect.Key : Expect.None;
 
-                result.i.depth = (ushort)S.Depth;
+                result.i.depth = (ushort)(S.depth + 1);
                 S.current++;
 
                 if (!UpdateState(ref result))
                 {
                     goto _Top;
                 }
+                // Push the value and set expectations after checking according to the previous one
+                // The expectations will be updated accordingly when the value is popped.
+                S.stack.PushValue(result.i.type);
+                S.expect = isObject ? Expect.Key : Expect.None;
             }
             // Parse : Number (technically, hex and binary is supported if prefixed with 0x)
             else if (char.IsDigit(ch) || ch == '-')
@@ -1209,15 +1190,14 @@ namespace BX.SJ
 
         // [!] Do not assign any state value on any below method as it's being inferred on Read() and other state management methods.
         /// <summary>
-        /// Moves <see cref="State.Depth"/> and <see cref="State.S.current"/> until a depth.
+        /// Moves <see cref="State.depth"/> and <see cref="State.S.current"/> until a depth.
         /// </summary>
         /// <exception cref="ReaderException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
         public void DiscardUntil(ReadOnlySpan<char> data, int depth)
         {
-            ref var s = ref S;
             var value = Value.Null();
-            while (!s.ended && s.Depth != depth && value.i.type != SJType.Error)
+            while (!S.ended && S.depth != depth && value.i.type != SJType.Error)
             {
                 value = Read(data);
             }
@@ -1307,7 +1287,6 @@ namespace BX.SJ
 
             DiscardUntil(data, value.i.depth);
             result = Read(data);
-
             switch (result.i.type)
             {
                 case SJType.Error:
@@ -1565,4 +1544,4 @@ namespace BX.SJ
         }
     }
 }
-#pragma warning restore IDE0057 // ***** does not support System.Range
+#pragma warning restore IDE1006
