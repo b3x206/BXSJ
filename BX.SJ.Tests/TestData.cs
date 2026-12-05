@@ -219,7 +219,7 @@ public static class TestData
     /// Provides basic strings to use with <see cref="DynamicDataAttribute"/>.
     /// <br>Contains <see cref="string.Empty"/>.</br>
     /// </summary>
-    public static IEnumerable<object[]> StringDatas => [
+    public static IEnumerable<string[]> StringDatas => [
         [DataEmojiSpam], [DataEmojis], [FireSpamKey], [JsonData1], [DepthMaxxKey],
         [ObjectTwisterKey], [SciNumsKey], [JsonDataEmptyArray], [JsonDataBoolFalse],
         [JsonDataBoolTrue], [JsonDataNumber], [JsonDataNull], [DataEmpty]

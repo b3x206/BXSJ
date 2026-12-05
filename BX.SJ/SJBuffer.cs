@@ -28,13 +28,18 @@ namespace BX.SJ
         private int _length;
         public int Length
         {
-            get => type switch
+            get
             {
-                Type.StringBuilder => sb.Length,
-                Type.CharArray => _length,
-                Type.PooledCharArray => _length,
-                _ => -1,
-            };
+                if (disposed) return -1;
+
+                return type switch
+                {
+                    Type.StringBuilder => sb.Length,
+                    Type.CharArray => _length,
+                    Type.PooledCharArray => _length,
+                    _ => -1,
+                };
+            }
             set
             {
                 CheckDisposed();
@@ -56,13 +61,19 @@ namespace BX.SJ
         }
         public int Capacity
         {
-            get => type switch
+            get
             {
-                Type.StringBuilder => sb.Capacity,
-                Type.CharArray => arrData.Length,
-                Type.PooledCharArray => arrData.Length,
-                _ => -1
-            };
+                if (disposed) return -1;
+
+                return type switch
+                {
+                    Type.StringBuilder => sb.Capacity,
+                    Type.CharArray => arrData.Length,
+                    Type.PooledCharArray => arrData.Length,
+                    _ => -1
+                };
+            }
+
             set
             {
                 CheckDisposed();
@@ -72,11 +83,20 @@ namespace BX.SJ
         public int Version { get; private set; }
 
         private readonly int _maxCapacity;
-        public int MaxCapacity => type switch
+        public int MaxCapacity
         {
-            Type.StringBuilder => sb.MaxCapacity,
-            _ => _maxCapacity
-        };
+            get
+            {
+                if (disposed) return -1;
+
+                return type switch
+                {
+                    Type.StringBuilder => sb.MaxCapacity,
+                    _ => _maxCapacity
+                };
+            }
+        }
+
         private char[] arrData;
 
         private readonly bool pooledSbCache;
@@ -131,7 +151,7 @@ namespace BX.SJ
                 }
             }
         }
-
+        /// <exception cref="InvalidOperationException"></exception>
         private void CheckDisposed()
         {
             if (disposed) throw new InvalidOperationException("Buffer has been disposed.");
@@ -281,7 +301,9 @@ namespace BX.SJ
         {
             CheckDisposed();
 
+            if (Capacity == size) return;
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Exceeded maximum capacity", nameof(size));
+
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -310,6 +332,7 @@ namespace BX.SJ
         public void CopyTo(Span<char> array, int index = 0)
         {
             CheckDisposed();
+
             if (array == null) throw new ArgumentNullException(nameof(array));
             if (index < 0 || index > array.Length) throw new ArgumentOutOfRangeException(nameof(index), index, "Index out of array range");
             if ((index + Length) > array.Length) throw new ArgumentException("Array is too small to copy to index", nameof(array));
@@ -328,6 +351,7 @@ namespace BX.SJ
         public bool TryCopyTo(Span<char> array, int index = 0)
         {
             CheckDisposed();
+
             if (array == null) return false;
             if (index < 0 || index > array.Length) return false;
             if ((index + Length) > array.Length) return false;
@@ -347,6 +371,8 @@ namespace BX.SJ
 
         public void Append(char data)
         {
+            CheckDisposed();
+
             EnsureCapacity(Length + 1);
             switch (type)
             {
@@ -385,7 +411,9 @@ namespace BX.SJ
 
             unchecked { Version++; }
         }
-        public Span<char> AppendSpan(int size)
+        /// <exception cref="InvalidOperationException"></exception>
+        /// <exception cref="NotSupportedException"></exception>
+        public Span<char> AppendSpan(int size, bool clear = false)
         {
             CheckDisposed();
 
@@ -399,7 +427,9 @@ namespace BX.SJ
                     try
                     {
                         EnsureCapacity(_length + size);
-                        return arrData.AsSpan(_length, size);
+                        var span = arrData.AsSpan(_length, size);
+                        if (clear) span.Fill('\0');
+                        return span;
                     }
                     finally
                     {
@@ -475,7 +505,8 @@ namespace BX.SJ
 
         public override string ToString()
         {
-            if (disposed) return $"[SJBuffer] Disposed";
+            CheckDisposed();
+
             return $"[SJBuffer] type: <{type}>, length: <{Length}>, capacity: <{Capacity}>, max capacity: <{MaxCapacity}>";
         }
         public void Dispose()
