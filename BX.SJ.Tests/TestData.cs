@@ -230,7 +230,7 @@ public static class TestData
         if (arg.Length <= 0) return "";
         if (arg[0] is string s)
         {
-            return s.Length > 256 ? $"{s[..255]}…" : s;
+            return s.Length >= 256 ? $"{s[..255]}…" : s;
         }
         return string.Join(", ", arg);
     }

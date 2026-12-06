@@ -54,11 +54,22 @@ namespace BX.SJ
                         _length = value;
                         break;
                     case Type.StringBuilder:
+                        int l = Length;
+                        // Remaining chars on the cache must be set '\0'
+                        if (value > l)
+                        {
+                            if (arrData?.Length >= value) arrData.AsSpan(l, value - l).Fill('\0');
+                            else invalidSbCache = true; // Should be grown when it's to be string
+                        }
                         sb.Length = value;
                         break;
                 }
             }
         }
+        /// <remarks>
+        /// Set capacity <b>may not be the same</b> if <see cref="type"/> 
+        /// is <see cref="Type.PooledCharArray"/>. It can be greater than or equal to.
+        /// </remarks>
         public int Capacity
         {
             get
@@ -73,7 +84,6 @@ namespace BX.SJ
                     _ => -1
                 };
             }
-
             set
             {
                 CheckDisposed();
@@ -137,24 +147,13 @@ namespace BX.SJ
                     default: throw new InvalidOperationException($"Invalid buffer type : {type}");
                     case Type.StringBuilder:
                         // arrData is cached StringBuilder data.
-                        if (invalidSbCache)
-                        {
-                            // Nullable behaves like NaN, rather than zero.
-                            if ((arrData?.Length ?? 0) < sb.Length) Allocate(ref arrData, sb.Length, pooledSbCache);
-                            sb.CopyTo(0, arrData, sb.Length);
-                            invalidSbCache = false;
-                        }
+                        RenewStringBuilderCache();
                         if (arrData is null || arrData.Length <= 0) return ReadOnlySpan<char>.Empty;
                         return arrData.AsSpan(0, sb.Length);
                     case Type.CharArray: return arrData.AsSpan(0, _length);
                     case Type.PooledCharArray: return arrData.AsSpan(0, _length);
                 }
             }
-        }
-        /// <exception cref="InvalidOperationException"></exception>
-        private void CheckDisposed()
-        {
-            if (disposed) throw new InvalidOperationException("Buffer has been disposed.");
         }
 
         private SJBuffer(Type type, int capacity, int maxCapacity, bool pooledSbCache = false)
@@ -209,6 +208,11 @@ namespace BX.SJ
         public static SJBuffer FromBuilder(StringBuilder sb, bool pooledSbCache = false) => new SJBuffer(sb, pooledSbCache);
         public static SJBuffer FromArray(char[] chars, int maxCapacity = 0) => new SJBuffer(chars, maxCapacity);
 
+        /// <exception cref="InvalidOperationException"></exception>
+        private void CheckDisposed()
+        {
+            if (disposed) throw new InvalidOperationException("Buffer has been disposed.");
+        }
         public void TrimExcess(float percent = 0.9f)
         {
             CheckDisposed();
@@ -280,6 +284,16 @@ namespace BX.SJ
             }
 
             return size;
+        }
+        private void RenewStringBuilderCache()
+        {
+            if (invalidSbCache)
+            {
+                // Nullable behaves like NaN, rather than zero.
+                if ((arrData?.Length ?? 0) < sb.Length) Allocate(ref arrData, sb.Length, pooledSbCache);
+                sb.CopyTo(0, arrData, sb.Length);
+                invalidSbCache = false;
+            }
         }
         private int Grow(int size)
         {
@@ -383,11 +397,30 @@ namespace BX.SJ
                     break;
                 case Type.CharArray:
                 case Type.PooledCharArray:
-                    EnsureCapacity(_length + 1);
                     arrData[_length++] = data;
                     break;
             }
             unchecked { Version++; }
+        }
+        public void Append(char data, int count)
+        {
+            CheckDisposed();
+
+            switch (type)
+            {
+                default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                // Not sliceable, but this method is faster.
+                case Type.StringBuilder:
+                    EnsureCapacity(Length + count);
+                    invalidSbCache = true;
+                    sb.Append(data, count);
+                    break;
+                // Sliceable
+                case Type.CharArray:
+                case Type.PooledCharArray:
+                    AppendSpan(count).Fill(data);
+                    break;
+            }
         }
         public void Append(ReadOnlySpan<char> data)
         {
@@ -424,18 +457,15 @@ namespace BX.SJ
                     throw new NotSupportedException("Sliceability must be supported to allow buffer reserving");
                 case Type.CharArray:
                 case Type.PooledCharArray:
-                    try
-                    {
-                        EnsureCapacity(_length + size);
-                        var span = arrData.AsSpan(_length, size);
-                        if (clear) span.Fill('\0');
-                        return span;
-                    }
-                    finally
-                    {
-                        _length += size;
-                        unchecked { Version++; }
-                    }
+                    EnsureCapacity(_length + size);
+
+                    var span = arrData.AsSpan(_length, size);
+                    if (clear) span.Fill('\0');
+
+                    _length += size;
+                    unchecked { Version++; }
+
+                    return span;
             }
         }
         public void Clear()
@@ -506,7 +536,6 @@ namespace BX.SJ
         public override string ToString()
         {
             CheckDisposed();
-
             return $"[SJBuffer] type: <{type}>, length: <{Length}>, capacity: <{Capacity}>, max capacity: <{MaxCapacity}>";
         }
         public void Dispose()
