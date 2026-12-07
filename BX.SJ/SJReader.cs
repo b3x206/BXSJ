@@ -439,8 +439,17 @@ namespace BX.SJ
                 // Check if dirty
                 if (_lastBufferVersion != _buffer.Version)
                 {
-                    Reset();
-                    _lastBufferVersion = _buffer.Version;
+                    switch (S.current)
+                    {
+                        case 0:
+                            _lastBufferVersion = _buffer.Version;
+                            break;
+                        default:
+                            // Replicate IEnumerator behaviour
+                            r = default;
+                            if (setError) Error = "Buffer was modified while reading.";
+                            return false;
+                    }
                 }
 
                 r = _buffer.Data;
@@ -1543,6 +1552,7 @@ namespace BX.SJ
         {
             S.Reset();
             _stateStack.Clear();
+            _lastBufferVersion = _buffer.Version;
         }
 
         public override string ToString()

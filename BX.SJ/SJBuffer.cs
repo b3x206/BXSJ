@@ -1,16 +1,20 @@
 ﻿using System;
 using System.Buffers;
 using System.ComponentModel;
+using System.IO;
 using System.Text;
 
 namespace BX.SJ
 {
     // SJBuffer is the solution for having predetermined heap resource targets.
     // It isn't great, but it should be better than packing everything to SJReader/SJWriter
-
+    // It is mainly an optimization, to avoid polymorphism and have concrete targets to call in runtime.
     public sealed class SJBuffer : IDisposable
     {
-        // TODO : This one is broken in a way that it breaks Writer.
+        // TODO (3.1)
+        // * Add handle based Span<char> borrows (external usability, SJWriter uses any appended span immediately, if any)
+        // * More C# buffer destinations, if such things exist. Current values are fine.
+
         public enum Type
         {
             // These aren't required to be supported by the SJWriter..
@@ -44,6 +48,9 @@ namespace BX.SJ
             {
                 CheckDisposed();
 
+                // Remaining chars must be set '\0'
+                // Use "AppendSpan" if you don't care and don't want to fill.
+                int l = Length;
                 switch (type)
                 {
                     default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -51,17 +58,18 @@ namespace BX.SJ
                     case Type.CharArray:
                     case Type.PooledCharArray:
                         if (value > Capacity) Grow(value);
+                        if (value > l) arrData.AsSpan(l, value - l).Fill('\0');
                         _length = value;
+                        unchecked { Version++; }
                         break;
                     case Type.StringBuilder:
-                        int l = Length;
-                        // Remaining chars on the cache must be set '\0'
                         if (value > l)
                         {
                             if (arrData?.Length >= value) arrData.AsSpan(l, value - l).Fill('\0');
                             else invalidSbCache = true; // Should be grown when it's to be string
                         }
                         sb.Length = value;
+                        unchecked { Version++; }
                         break;
                 }
             }
@@ -113,7 +121,7 @@ namespace BX.SJ
         private bool invalidSbCache = true;
         private StringBuilder sb;
         /// <summary>
-        /// Prefer to use this method only if you have checked the type and need to unbox it.
+        /// Prefer to use this property only if you have checked the type and need to unbox it.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
         public StringBuilder SB => type switch
@@ -155,6 +163,46 @@ namespace BX.SJ
                 }
             }
         }
+        public char this[int i]
+        {
+            get
+            {
+                CheckDisposed();
+                if (i < 0 || i > Length)
+                    throw new ArgumentOutOfRangeException(nameof(i), i, "Index was out of range");
+
+                return type switch
+                {
+                    Type.StringBuilder => sb[i],
+                    Type.CharArray => arrData[i],
+                    Type.PooledCharArray => arrData[i],
+                    _ => throw new InvalidOperationException($"Invalid buffer type : {type}")
+                };
+            }
+            set
+            {
+                CheckDisposed();
+                if (i < 0 || i > Length)
+                    throw new ArgumentOutOfRangeException(nameof(i), i, "Index was out of range");
+
+                switch (type)
+                {
+                    case Type.StringBuilder:
+                        sb[i] = value;
+                        invalidSbCache = true;
+                        break;
+                    case Type.CharArray:
+                        arrData[i] = value;
+                        break;
+                    case Type.PooledCharArray:
+                        arrData[i] = value;
+                        break;
+                    default: throw new InvalidOperationException($"Invalid buffer type : {type}");
+                }
+                unchecked { Version++; }
+            }
+        }
+        public ReadOnlySpan<char> this[Range r] => Data[r];
 
         private SJBuffer(Type type, int capacity, int maxCapacity, bool pooledSbCache = false)
         {
@@ -241,6 +289,7 @@ namespace BX.SJ
         {
             if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
+            if (buffer.Length == size) return;
 
             if (rented)
             {
@@ -263,6 +312,7 @@ namespace BX.SJ
         {
             if (Length > size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
+            if (buffer.Length == size) return size;
 
             if (rented)
             {
@@ -285,6 +335,8 @@ namespace BX.SJ
 
             return size;
         }
+        // StringBuilder itself does not cache, even in .NET 10 (Why would it?)
+        // SJBuffer does happen to get read through ReadOnlySpan<char>.
         private void RenewStringBuilderCache()
         {
             if (invalidSbCache)
@@ -292,6 +344,7 @@ namespace BX.SJ
                 // Nullable behaves like NaN, rather than zero.
                 if ((arrData?.Length ?? 0) < sb.Length) Allocate(ref arrData, sb.Length, pooledSbCache);
                 sb.CopyTo(0, arrData, sb.Length);
+
                 invalidSbCache = false;
             }
         }
@@ -444,6 +497,45 @@ namespace BX.SJ
 
             unchecked { Version++; }
         }
+        public void Append(StreamReader sr)
+        {
+            CheckDisposed();
+
+            // Append as much as the capacity allows
+            if (Sliceable)
+            {
+                // This could cause excess size / allocation..
+                Span<char> remaining = AppendSpan(Capacity - Length);
+
+                int l;
+                for (l = sr.Read(remaining); l > 0; l = sr.Read(remaining))
+                {
+                    if (l >= remaining.Length && !sr.EndOfStream)
+                    {
+                        EnsureCapacity(Length + 1);
+                        remaining = AppendSpan(Capacity - Length);
+                    }
+                }
+
+                Length -= remaining.Length - l; // Unappend the remaining span
+            }
+            else
+            {
+                Span<char> block = stackalloc char[16];
+                for (int l = sr.Read(block); l > 0; l = sr.Read(block))
+                {
+                    Append(block.Slice(0, l));
+                }
+            }
+        }
+        /// <summary>
+        /// Appends a writeable region of <see cref="Span{char}"/>.
+        /// <br>Only supported in array based buffers. (StringBuilder is chunked)</br>
+        /// </summary>
+        /// <remarks>
+        /// The region may point to an invalid array if consequent appends 
+        /// to this buffer move it. Use the span as soon as you receive it.
+        /// </remarks>
         /// <exception cref="InvalidOperationException"></exception>
         /// <exception cref="NotSupportedException"></exception>
         public Span<char> AppendSpan(int size, bool clear = false)

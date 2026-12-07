@@ -48,7 +48,7 @@ namespace BX.SJ
         {
             get
             {
-                if (!Mutable) return 0; // Non-mutable resources
+                if (!Mutable) return 0; // Non-mutable resources (currently just string or copy)
                 switch (type)
                 {
                     default: return -1;

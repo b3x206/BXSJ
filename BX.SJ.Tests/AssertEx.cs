@@ -93,22 +93,64 @@ public static class AssertEx
             message.Append("Strings differ at ").Append(firstDiff).Append('.')
                 .Append("Expected : "); SelectToCharStrings(message, expected[Math.Max(0, firstDiff - D)..firstDiff]);
             message.Append("[["); SelectToCharString(message, expected[firstDiff]); message.Append("]]");
-            /**/ SelectToCharStrings(message, expected[Math.Min(expected.Length - 1, firstDiff + 1)..Math.Min(expected.Length, firstDiff + D)]);
+            /**/
+            SelectToCharStrings(message, expected[Math.Min(expected.Length - 1, firstDiff + 1)..Math.Min(expected.Length, firstDiff + D)]);
 
             message.Append('\n')
                 .Append("Actual : "); SelectToCharStrings(message, actual[Math.Max(0, firstDiff - D)..firstDiff]);
             message.Append("[["); SelectToCharString(message, actual[firstDiff]); message.Append("]]");
-            /**/ SelectToCharStrings(message, actual[Math.Min(actual.Length - 1, firstDiff + 1)..Math.Min(actual.Length, firstDiff + D)]);
+            /**/
+            SelectToCharStrings(message, actual[Math.Min(actual.Length - 1, firstDiff + 1)..Math.Min(actual.Length, firstDiff + D)]);
         }
 
         bool passes = lengthSame && firstDiff < 0;
         Assert.IsTrue(passes, $"Expected string data to equal '{expected}', got '{actual}'.\n{message}");
     }
 
-    public static void HasFlag<T>(this Assert _, T @enum, T flag) where T : Enum =>
-        HasFlag(_, @enum, flag, null);
-    public static void HasFlag<T>(this Assert _, T @enum, T flag, string? message) where T : Enum
+    public static void HasFlag<T>(this Assert _, T @enum, T flag, string? message = null) where T : Enum
     {
         Assert.IsTrue(@enum.HasFlag(flag), message ?? $"Expected enum <{@enum}> to have flag(s) <{flag}>");
+    }
+    private static string OrdinalNumber(int n)
+    {
+        return n switch
+        {
+            1 => "1st",
+            2 => "2nd",
+            3 => "3rd",
+            _ => $"{n}th"
+        };
+    }
+    public static void AreAll<T>(this Assert _, IEnumerable<T> values, T value, string? message = null, IEqualityComparer<T>? comparer = null)
+    {
+        comparer ??= EqualityComparer<T>.Default;
+        int i = 0;
+        foreach (var v in values)
+        {
+            if (!comparer.Equals(v, value))
+            {
+                string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
+                string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
+                Assert.Fail(message ?? $"{OrdinalNumber(i + 1)} element <{@from}> did not match expected <{expected}> in collection.");
+                return;
+            }
+            i++;
+        }
+    }
+    public static void AreAll<T>(this Assert _, ReadOnlySpan<T> values, T value, string? message = null, IEqualityComparer<T>? comparer = null)
+    {
+        comparer ??= EqualityComparer<T>.Default;
+        int i = 0;
+        foreach (var v in values)
+        {
+            if (!comparer.Equals(v, value))
+            {
+                string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
+                string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
+                Assert.Fail(message ?? $"{OrdinalNumber(i + 1)} element <{@from}> did not match expected <{expected}> in collection.");
+                return;
+            }
+            i++;
+        }
     }
 }
