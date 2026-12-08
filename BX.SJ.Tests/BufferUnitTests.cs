@@ -352,7 +352,7 @@ public sealed class BufferUnitTests
         buffer.Length = 32;   // Growing must reset the cache. Also sets to '\0'
         Assert.AreEqual(data[0], buffer[0], $"{buffer.type} | [0]");
         Assert.AreEqual(data[0], buffer.Data[0], $"{buffer.type} | Data[0]");
-        Assert.That.AreAll(buffer.Data[1..], '\0', $"{buffer.type} | [1..]");
+        Assert.That.AreAll(buffer.Data[1..], '\0', $"{buffer.type} | [1..] {{0}}");
 
         // Indexer
         const char Home = '\u2302'; // Home

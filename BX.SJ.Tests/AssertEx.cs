@@ -5,6 +5,20 @@ namespace BX.SJ.Tests;
 
 public static class AssertEx
 {
+    private static string GetMessage<TArgs>(TArgs args, string? message, Func<TArgs, string>? fn)
+    {
+        if (string.IsNullOrEmpty(message)) return fn?.Invoke(args) ?? "<no message>";
+
+        const string Tk = "{0}";
+        int fmtIndex = message.IndexOf(Tk);
+        if (fmtIndex >= 0)
+        {
+            return $"{message[0..fmtIndex]}{fn?.Invoke(args)}{message[(fmtIndex + Tk.Length)..]}";
+        }
+
+        return message;
+    }
+
     public static void IsNullOrEmpty(this Assert _, string? data) => IsNullOrEmpty(_, data, null);
     public static void IsNullOrEmpty(this Assert _, string? data, string? message)
     {
@@ -111,7 +125,7 @@ public static class AssertEx
     {
         Assert.IsTrue(@enum.HasFlag(flag), message ?? $"Expected enum <{@enum}> to have flag(s) <{flag}>");
     }
-    private static string OrdinalNumber(int n)
+    private static string GetOrdinalNumber(int n)
     {
         return n switch
         {
@@ -121,6 +135,8 @@ public static class AssertEx
             _ => $"{n}th"
         };
     }
+    private static string GetAllQueryMessage(int i, string? from, string? expected) =>
+        $"{GetOrdinalNumber(i + 1)} element <{from}> did not match expected <{expected}> in collection.";
     public static void AreAll<T>(this Assert _, IEnumerable<T> values, T value, string? message = null, IEqualityComparer<T>? comparer = null)
     {
         comparer ??= EqualityComparer<T>.Default;
@@ -129,9 +145,9 @@ public static class AssertEx
         {
             if (!comparer.Equals(v, value))
             {
-                string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
+                string? from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
                 string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
-                Assert.Fail(message ?? $"{OrdinalNumber(i + 1)} element <{@from}> did not match expected <{expected}> in collection.");
+                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t.Item1, t.Item2, t.Item3)));
                 return;
             }
             i++;
@@ -147,7 +163,7 @@ public static class AssertEx
             {
                 string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
                 string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
-                Assert.Fail(message ?? $"{OrdinalNumber(i + 1)} element <{@from}> did not match expected <{expected}> in collection.");
+                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t.Item1, t.Item2, t.Item3)));
                 return;
             }
             i++;

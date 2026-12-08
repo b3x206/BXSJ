@@ -202,7 +202,6 @@ namespace BX.SJ
                 unchecked { Version++; }
             }
         }
-        public ReadOnlySpan<char> this[Range r] => Data[r];
 
         private SJBuffer(Type type, int capacity, int maxCapacity, bool pooledSbCache = false)
         {
@@ -289,7 +288,7 @@ namespace BX.SJ
         {
             if (Length < size) throw new ArgumentException("Size cannot be smaller than current length", nameof(size));
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Size cannot be larger than max capacity", nameof(size));
-            if (buffer.Length == size) return;
+            if (buffer != null && buffer.Length == size) return;
 
             if (rented)
             {
@@ -298,7 +297,7 @@ namespace BX.SJ
                 {
                     buffer = ArrayPool<char>.Shared.Rent(size);
                 }
-                finally
+                finally 
                 {
                     if (prev != null) ArrayPool<char>.Shared.Return(prev);
                 }
