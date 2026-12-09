@@ -67,8 +67,6 @@ namespace BX.SJ
         {
             public ReaderException(SJReader reader) : base($"{reader.Error} at position {reader.S.current}")
             { }
-            public ReaderException(string message) : base(message)
-            { }
         }
         public struct StateStackScope : IDisposable
         {

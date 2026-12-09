@@ -1,14 +1,10 @@
-﻿#nullable disable
-#pragma warning disable IDE0005
-#pragma warning disable IDE0028
-#pragma warning disable IDE0090
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Used for the inspector in the <see cref="ReaderEx"/> example.
@@ -17,7 +13,7 @@ namespace BX.SJ.Tests.Examples
     /// <br><b>Note :</b> This directly uses the stored <see cref="SJReader.Value"/>,
     /// which is perishable if the data source on the parent <see cref="SJReader"/> changes. Use with caution.</br>
     /// </summary>
-    internal static class ReaderInspect
+    public static class ReaderInspect
     {
         // A generic reader loop that will write the output into a Dictionary, alongside it's convenience type.
         // If you plan to use this seriously, I recommend doing something like SJTree instead of this.
@@ -140,6 +136,7 @@ namespace BX.SJ.Tests.Examples
 
                 case SJType.Object:
                     {
+                        l.Add(value);
                         string keyStr = null;
                         var vol = new ValueOrList(); // For the first entries until a key is found.
                         while (reader.IterateObjectEntries(value, out var kvo))
@@ -172,6 +169,7 @@ namespace BX.SJ.Tests.Examples
                     }
                 case SJType.Array:
                     {
+                        l.Add(value);
                         int index = 0;
                         while (reader.IterateArrayEntries(value, out var vo))
                         {
@@ -231,7 +229,3 @@ namespace BX.SJ.Tests.Examples
         }
     }
 }
-#pragma warning restore IDE0005
-#pragma warning restore IDE0028
-#pragma warning restore IDE0090
-#nullable restore

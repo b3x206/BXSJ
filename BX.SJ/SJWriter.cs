@@ -18,13 +18,9 @@ namespace BX.SJ
         /// <summary>
         /// Exception thrown on an error case while reading JSON.
         /// </summary>
-        public class WriteException : Exception
+        public sealed class WriteException : Exception
         {
             public WriteException(SJWriter writer) : base($"{writer.Error} | at char={writer.S.count}")
-            { }
-            public WriteException(string message, int count) : base($"{message} | at char={count}")
-            { }
-            public WriteException(string message) : base(message)
             { }
         }
         [Flags]
@@ -69,8 +65,6 @@ namespace BX.SJ
                 /// Whether if this entry is valid or not.
                 /// </summary>
                 public readonly bool Valid => type != SJType.Error && type != SJType.End && index >= 0;
-
-                public static readonly Stacked Invalid = new Stacked(SJType.Error) { index = -1 };
                 public Stacked(SJType type)
                 {
                     this.type = type;
@@ -80,11 +74,7 @@ namespace BX.SJ
 
                 public override readonly string ToString()
                 {
-                    if (!Valid)
-                    {
-                        return $"[{base.ToString()}]";
-                    }
-
+                    if (!Valid) return $"[{base.ToString()}]";
                     return $"[{base.ToString()}] type={type}, index={index}";
                 }
             }

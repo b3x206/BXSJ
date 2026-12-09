@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Buffers;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 
@@ -11,7 +12,7 @@ namespace BX.SJ
     // It is mainly an optimization, to avoid polymorphism and have concrete targets to call in runtime.
     public sealed class SJBuffer : IDisposable
     {
-        // TODO (3.1)
+        // TODO (SJ 4.1 or BX.MultiBuffer)
         // * Add handle based Span<char> borrows (external usability, SJWriter uses any appended span immediately, if any)
         // * More C# buffer destinations, if such things exist. Current values are fine.
 
@@ -130,7 +131,7 @@ namespace BX.SJ
             _ => null
         };
 
-        private bool disposed;
+        internal bool disposed;
         public bool Sliceable => type switch
         {
             Type.StringBuilder => false,
@@ -189,7 +190,12 @@ namespace BX.SJ
                 {
                     case Type.StringBuilder:
                         sb[i] = value;
-                        invalidSbCache = true;
+                        // Replicate any write to the cache.
+                        if (!invalidSbCache)
+                        {
+                            if ((arrData?.Length ?? 0) < sb.Length) invalidSbCache = true;
+                            else arrData[i] = value;
+                        }
                         break;
                     case Type.CharArray:
                         arrData[i] = value;
@@ -206,6 +212,7 @@ namespace BX.SJ
         private SJBuffer(Type type, int capacity, int maxCapacity, bool pooledSbCache = false)
         {
             this.type = type;
+            if (maxCapacity > 0 && capacity > maxCapacity) throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Capacity is larger than max capacity.");
             _maxCapacity = maxCapacity;
 
             switch (type)
@@ -237,6 +244,7 @@ namespace BX.SJ
         private SJBuffer(char[] data, int maxCapacity)
         {
             if (data is null) throw new ArgumentNullException(nameof(data));
+            if (maxCapacity > 0 && data.Length > maxCapacity) throw new ArgumentOutOfRangeException(nameof(data), data.Length, "Capacity is larger than max capacity.");
 
             type = Type.CharArray;
             arrData = data;
@@ -297,7 +305,7 @@ namespace BX.SJ
                 {
                     buffer = ArrayPool<char>.Shared.Rent(size);
                 }
-                finally 
+                finally
                 {
                     if (prev != null) ArrayPool<char>.Shared.Return(prev);
                 }
@@ -363,43 +371,51 @@ namespace BX.SJ
             }
         }
 
+        private int GetNextSize(int size = -1)
+        {
+            // Grow much more aggressively
+            size = Math.Max(Capacity * 4, size);
+            if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
+            return size;
+        }
         public void EnsureCapacity(int size)
         {
             CheckDisposed();
 
-            if (Capacity == size) return;
+            // Check this first
             if (MaxCapacity > 0 && size > MaxCapacity) throw new ArgumentException("Exceeded maximum capacity", nameof(size));
+            if (Capacity == size) return;
 
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
                 case Type.StringBuilder:
-                    sb.EnsureCapacity(size);
-                    break;
-                case Type.CharArray:
                     if (Capacity < size)
                     {
-                        size = Math.Max(Capacity * 2, size);
-                        if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
-                        Grow(size);
+                        sb.Capacity = GetNextSize(size);
                     }
                     break;
+                case Type.CharArray:
                 case Type.PooledCharArray:
                     if (Capacity < size)
                     {
-                        size = Math.Max(Capacity * 2, size);
-                        if (MaxCapacity > 0) size = Math.Min(MaxCapacity, size);
-                        Grow(size);
+                        Grow(GetNextSize(size));
                     }
                     break;
             }
         }
 
+        public void CopyTo(char[] array, int index = 0)
+        {
+            CheckDisposed();
+
+            if (array is null) throw new ArgumentNullException(nameof(array));
+            CopyTo((Span<char>)array, index);
+        }
         public void CopyTo(Span<char> array, int index = 0)
         {
             CheckDisposed();
 
-            if (array == null) throw new ArgumentNullException(nameof(array));
             if (index < 0 || index > array.Length) throw new ArgumentOutOfRangeException(nameof(index), index, "Index out of array range");
             if ((index + Length) > array.Length) throw new ArgumentException("Array is too small to copy to index", nameof(array));
             switch (type)
@@ -414,11 +430,17 @@ namespace BX.SJ
                     break;
             }
         }
+        public bool TryCopyTo(char[] array, int index = 0)
+        {
+            CheckDisposed();
+
+            if (array is null) return false;
+            return TryCopyTo((Span<char>)array, index);
+        }
         public bool TryCopyTo(Span<char> array, int index = 0)
         {
             CheckDisposed();
 
-            if (array == null) return false;
             if (index < 0 || index > array.Length) return false;
             if ((index + Length) > array.Length) return false;
 
@@ -461,11 +483,12 @@ namespace BX.SJ
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
-                // Not sliceable, but this method is faster.
+                // Not sliceable, but this method is faster as it does it's own internal copy.
                 case Type.StringBuilder:
                     EnsureCapacity(Length + count);
                     invalidSbCache = true;
                     sb.Append(data, count);
+                    unchecked { Version++; }
                     break;
                 // Sliceable
                 case Type.CharArray:
@@ -496,7 +519,8 @@ namespace BX.SJ
 
             unchecked { Version++; }
         }
-        public void Append(StreamReader sr)
+        /// <param name="blockSize">Stack allocated block size for non-sliceable buffer types (StringBuilder, etc.)</param>
+        public void Append(StreamReader sr, int blockSize = 16)
         {
             CheckDisposed();
 
@@ -506,21 +530,23 @@ namespace BX.SJ
                 // This could cause excess size / allocation..
                 Span<char> remaining = AppendSpan(Capacity - Length);
 
-                int l;
-                for (l = sr.Read(remaining); l > 0; l = sr.Read(remaining))
+                int lastLength = 0;
+                for (int l = sr.Read(remaining); l > 0; l = sr.Read(remaining))
                 {
                     if (l >= remaining.Length && !sr.EndOfStream)
                     {
-                        EnsureCapacity(Length + 1);
+                        Grow(GetNextSize(-1));
                         remaining = AppendSpan(Capacity - Length);
                     }
+                    lastLength = l; // only valid lengths
                 }
 
-                Length -= remaining.Length - l; // Unappend the remaining span
+                // Unappend the remaining span
+                Length -= remaining.Length - lastLength;
             }
             else
             {
-                Span<char> block = stackalloc char[16];
+                Span<char> block = blockSize > 128 ? new char[blockSize] : stackalloc char[blockSize];
                 for (int l = sr.Read(block); l > 0; l = sr.Read(block))
                 {
                     Append(block.Slice(0, l));

@@ -10,11 +10,12 @@ namespace BX.SJ
             // SJReader has more bottleneck compared to SJWriter.
             None,
             String,
-            Memory,
             CharArray,
             CopiedCharArray,
             Buffer,
-            CopiedBuffer    // CopiedBuffer is never pooled, this is because ROBuffer isn't disposable.
+            CopiedBuffer,   // CopiedBuffer is never pooled, this is because ROBuffer isn't disposable.
+            Memory,
+            CopiedMemory,
         }
 
         public readonly Type type;
@@ -30,49 +31,57 @@ namespace BX.SJ
         public readonly bool IsValid => type switch
         {
             Type.None => false,
+            Type.Buffer => !parent.disposed,
             _ => true
         };
-        public readonly bool IsEmpty => type switch
-        {
-            Type.None => true,
-            Type.String => string.IsNullOrEmpty(data),
-            Type.Memory => memory.IsEmpty,
-            Type.CharArray => (arrData?.Length ?? 0) <= 0,
-            Type.CopiedCharArray => (arrData?.Length ?? 0) <= 0,
-            Type.Buffer => (parent?.Length ?? 0) <= 0,
-            Type.CopiedBuffer => (arrData?.Length ?? 0) <= 0,
-            _ => true
-        };
-
+        public readonly bool IsEmpty => Length <= 0;
+        /// <summary>
+        /// Whether if the underlying value is mutable.
+        /// <br>For strings and copied resources, this is <see langword="false"/>,
+        /// for referenced data it is <see langword="true"/>.</br>
+        /// <br>Revision tracking is only possible for <see cref="Type.Buffer"/>, other 
+        /// ones require a whole iteration (they cannot be resized, but be modified).</br>
+        /// </summary>
+        /// <remarks>
+        /// This does not guarantee immutability.
+        /// The buffer can still be modified through reflection. If immutability is a "must", 
+        /// you should use <see cref="string"/> constructor with <see cref="ReadOnlySpan{char}"/>
+        /// </remarks>
+        public bool Mutable { get; }
         public readonly int Version
         {
             get
             {
-                if (!Mutable) return 0; // Non-mutable resources (currently just string or copy)
-                switch (type)
+                if (Mutable) // Immutable resources return 0
                 {
-                    default: return -1;
-                    // Updates of char[] are unknown, and HashCode requires iteration.
-                    // Which is very, very slow. And lame.
-                    // It's best to use SJBuffer instead.
-                    case Type.Memory:
-                        if (memory.Length <= 0) return 0;
-                        else return 1;
-                    case Type.CharArray:
-                        if (arrData is null) return 0;
-                        else return 1;
-                    case Type.Buffer:
-                        return parent.Version;
+                    switch (type)
+                    {
+                        // Which is very, very slow. And lame.
+                        // It's best to use SJBuffer instead.
+                        case Type.Memory:
+                            if (memory.Length <= 0) return 0;
+                            else return 1;
+                        case Type.CharArray:
+                            if (arrData is null) return 0;
+                            else return 1;
+
+                        case Type.Buffer:
+                            return parent.Version;
+                    }
                 }
+
+                return 0;
             }
         }
-        public bool Mutable { get; }
         public readonly int Length => type switch
         {
             Type.String => data?.Length ?? 0,
             Type.CharArray => arrData?.Length ?? 0,
             Type.CopiedCharArray => arrData?.Length ?? 0,
             Type.Buffer => parent.Length,
+            Type.CopiedBuffer => arrData?.Length ?? 0,
+            Type.Memory => memory.Length,
+            Type.CopiedMemory => arrData?.Length ?? 0,
             _ => -1
         };
         public readonly ReadOnlySpan<char> Data => type switch
@@ -83,6 +92,7 @@ namespace BX.SJ
             Type.Buffer => parent.Data,
             Type.CopiedBuffer => arrData,   // Copies to locally allocated value. This is generally never a pool.
             Type.Memory => memory.Span,
+            Type.CopiedMemory => arrData,
             _ => ReadOnlySpan<char>.Empty
         };
 
@@ -108,29 +118,39 @@ namespace BX.SJ
                     return true;
             }
         }
-
+        /// <param name="copy">Copying buffer will not use a pool (because ROBuffer 
+        /// is not disposable) and instead allocates a new array.
+        /// <br>It is faster to not copy and use <see cref="Version"/> to check whether if the 
+        /// resource has mutated since last acquisition.</br></param>
         public SJReadOnlyBuffer(SJBuffer other, bool copy = false)
         {
             this = default;
-            type = Type.Buffer;
             if (other is null) throw new ArgumentNullException(nameof(other));
-            if (copy)
+            if (!copy)
             {
-                type = Type.CopiedBuffer;
-                Mutable = false;
-                arrData = new char[other.Length];
-                other.CopyTo(arrData);
+                type = Type.Buffer;
+                Mutable = true;
+                parent = other;
             }
             else
             {
-                Mutable = true;
-                parent = other;
+                type = Type.CopiedBuffer;
+                Mutable = false;
+                if (other.Length <= 0)
+                {
+                    arrData = Array.Empty<char>();
+                }
+                else
+                {
+                    arrData = new char[other.Length];
+                    other.CopyTo(arrData);
+                }
             }
         }
         public SJReadOnlyBuffer(char[] data, bool copy = true)
         {
             this = default;
-            if (data.Length <= 0)
+            if ((data?.Length ?? 0) <= 0)
             {
                 type = Type.CopiedCharArray;
                 arrData = Array.Empty<char>();
@@ -138,9 +158,13 @@ namespace BX.SJ
             }
             else
             {
-                // r*st would have solved this with either by requiring move, copy or immutable ref
-                // c#? everything ref and mutable wow
-                if (copy)
+                if (!copy)
+                {
+                    type = Type.CharArray;
+                    arrData = data;
+                    Mutable = true;
+                }
+                else
                 {
                     type = Type.CopiedCharArray;
                     arrData = new char[data.Length];
@@ -148,27 +172,31 @@ namespace BX.SJ
                     Mutable = false; // Assumed to be not mutable if this buffer owns the only copy
                                      // (can be violated through Reflection)
                 }
-                else
-                {
-                    type = Type.CharArray;
-                    arrData = data;
-                    Mutable = true;
-                }
             }
         }
-        public SJReadOnlyBuffer(Memory<char> memory)
+        public SJReadOnlyBuffer(ReadOnlyMemory<char> memory, bool copy = false)
         {
             this = default;
-            type = Type.Memory;
-            Mutable = true;
-            this.memory = memory;
-        }
-        public SJReadOnlyBuffer(ReadOnlyMemory<char> memory)
-        {
-            this = default;
-            type = Type.Memory;
-            Mutable = true;
-            this.memory = memory;
+            if (copy)
+            {
+                type = Type.CopiedMemory;
+                if (memory.Length <= 0)
+                {
+                    arrData = Array.Empty<char>();
+                }
+                else
+                {
+                    arrData = new char[memory.Length];
+                    memory.CopyTo(arrData);
+                }
+                Mutable = false;
+            }
+            else
+            {
+                type = Type.Memory;
+                this.memory = memory;
+                Mutable = true;
+            }
         }
         public SJReadOnlyBuffer(string data)
         {

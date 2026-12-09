@@ -1,14 +1,11 @@
-﻿#pragma warning disable IDE0005
-#pragma warning disable IDE0057
-using System;
-using BX.SJ;
+﻿using System;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Example for reading documents with comment capturing using <see cref="SJWriter"/>.
     /// </summary>
-    sealed class ReaderJSC
+    public sealed class ReaderJSC
     {
         static void InspectConfigData(SJReader reader, SJReader.Value root)
         {
@@ -75,5 +72,3 @@ namespace BX.SJ.Tests.Examples
         }
     }
 }
-#pragma warning restore IDE0057
-#pragma warning restore IDE0005

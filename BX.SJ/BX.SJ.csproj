@@ -11,9 +11,21 @@
     <Authors>B3X</Authors>
     <Description>Library to facilitate parsing/writing of BXSJ and Json (under default configuration) data documents.</Description>
   </PropertyGroup>
-
+<!-- NOB_EXAMPLES
   <ItemGroup>
     <Compile Remove="Examples/**" />
   </ItemGroup>
+-->
+<!-- BUILD_EXAMPLES -->
+  <ItemGroup>
+    <Compile Include="Examples\Reader\Printer.cs" />
+    <Compile Include="Examples\Reader\Reader.cs" />
+    <Compile Include="Examples\Reader\ReaderEx.cs" />
+    <Compile Include="Examples\Reader\ReaderInspect.cs" />
+    <Compile Include="Examples\Reader\ReaderJSC.cs" />
+    <Compile Include="Examples\Writer\Writer.cs" />
+    <Compile Include="Examples\Writer\WriterEx.cs" />
+  </ItemGroup>
+<!-- END_BUILD_EXAMPLES -->
 
 </Project>

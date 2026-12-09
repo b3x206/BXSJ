@@ -6,6 +6,8 @@ namespace BX.SJ.Tests;
 [TestClass]
 public sealed class EscapeUnitTests
 {
+    // TODO (4.1?)
+    // * Char-by-char checking is slow, but removing that would make the source code incomprehensible.
     static void TestEscapeUnescape(string? content)
     {
         // Make the conditions more realistic in that regard as how it's used

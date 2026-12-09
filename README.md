@@ -122,8 +122,10 @@ Console.WriteLine($"Saved Position : {data}, Read Position : {position}, Equals 
 ```
 
 <!--
-## Migration 2.x -> 3.x
-Note: 3.x simplifies and makes the library less extensible.
+3.x is a minor, intermediate update with few changes.
+
+## Migration 2.x -> 4.x
+Note: 4.x simplifies and makes the library less extensible.
 If extensibility is required, it is recommended to update to 2.1.0 instead. (will be RC and may have API breakage, I will try to fix those)
 > (which also adds types, and some 3.x changes are reverted)
 
@@ -132,6 +134,7 @@ If extensibility is required, it is recommended to update to 2.1.0 instead. (wil
 ```cs
 var reader = new SJStringReader(@"[1, 2, 3]");     // ❌
 var reader = new SJReader().SetData(@"[1, 2, 3]"); // ✅
+// or new SJReader(@"[1, 2, 3]")
 ```
 3. All data is written to `SJSpanWriter` (`Span<char>`) or `SJBuffer`. You must initialize your data like this:
 ```cs
@@ -139,5 +142,5 @@ var reader = new SJReader().SetData(@"[1, 2, 3]"); // ✅
 // By default, SJWriter won't reserve a buffer. You can use ArrayPool buffer like this:
 using var writer = new SJWriter().SetData(SJBuffer.Pooled());
 ```
-4. 3.x has a MIT license, compared to 2.x's unlicense.
+4. 4.x has a MIT license, compared to 2.0 and 3.x's unlicense.
 -->

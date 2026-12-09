@@ -1,11 +1,75 @@
 ﻿using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace BX.SJ.Tests;
 
 public static class AssertEx
 {
+    // Interesting that this value is lacking..
+    private ref struct RefTuple<T1, T2>(T1 item1, T2 item2)
+        where T1 : allows ref struct
+        where T2 : allows ref struct
+    {
+        public T1 Item1 = item1;
+        public T2 Item2 = item2;
+
+        public readonly void Deconstruct(out T1 item1, out T2 item2)
+        {
+            item1 = Item1;
+            item2 = Item2;
+        }
+    }
+    private ref struct RefTuple<T1, T2, T3>(T1 item1, T2 item2, T3 item3)
+        where T1 : allows ref struct
+        where T2 : allows ref struct
+        where T3 : allows ref struct
+    {
+        public T1 Item1 = item1;
+        public T2 Item2 = item2;
+        public T3 Item3 = item3;
+
+        public readonly void Deconstruct(out T1 item1, out T2 item2, out T3 item3)
+        {
+            item1 = Item1;
+            item2 = Item2;
+            item3 = Item3;
+        }
+    }
+    private ref struct RefTuple<T1, T2, T3, T4>(T1 item1, T2 item2, T3 item3, T4 item4)
+        where T1 : allows ref struct
+        where T2 : allows ref struct
+        where T3 : allows ref struct
+        where T4 : allows ref struct
+    {
+        public T1 Item1 = item1;
+        public T2 Item2 = item2;
+        public T3 Item3 = item3;
+        public T4 Item4 = item4;
+
+        public readonly void Deconstruct(out T1 item1, out T2 item2, out T3 item3, out T4 item4)
+        {
+            item1 = Item1;
+            item2 = Item2;
+            item3 = Item3;
+            item4 = Item4;
+        }
+    }
+    private static RefTuple<T1, T2> CreateTuple<T1, T2>(T1 v1, T2 v2)
+        where T1 : allows ref struct
+        where T2 : allows ref struct => new(v1, v2);
+    private static RefTuple<T1, T2, T3> CreateTuple<T1, T2, T3>(T1 v1, T2 v2, T3 v3)
+        where T1 : allows ref struct
+        where T2 : allows ref struct
+        where T3 : allows ref struct => new(v1, v2, v3);
+    private static RefTuple<T1, T2, T3, T4> CreateTuple<T1, T2, T3, T4>(T1 v1, T2 v2, T3 v3, T4 v4)
+        where T1 : allows ref struct
+        where T2 : allows ref struct
+        where T3 : allows ref struct
+        where T4 : allows ref struct => new(v1, v2, v3, v4);
+
     private static string GetMessage<TArgs>(TArgs args, string? message, Func<TArgs, string>? fn)
+        where TArgs : allows ref struct
     {
         if (string.IsNullOrEmpty(message)) return fn?.Invoke(args) ?? "<no message>";
 
@@ -83,11 +147,10 @@ public static class AssertEx
             }
         }
     }
-    public static void AreEqual(this Assert _, ReadOnlySpan<char> expected, ReadOnlySpan<char> actual)
+    public static void AreEqual(this Assert _, ReadOnlySpan<char> expected, ReadOnlySpan<char> actual, string? message = null)
     {
         // New MSTest logger is better. Replicate it's behaviour
         // This makes it harder to use string comparison, but whatever that's either internal to .NET or convoluted.
-        StringBuilder message = new();
         bool lengthSame = expected.Length == actual.Length;
         int firstDiff = -1;
         for (int i = 0; i < expected.Length && i < actual.Length; i++)
@@ -98,32 +161,39 @@ public static class AssertEx
                 break;
             }
         }
-        if (!lengthSame) message.Append($"Length of string data is not equal: (expected) {expected.Length} != (actual) {actual.Length}");
-        if (firstDiff >= 0)
+        //                       ↓ Constructor requires specifying all types
+        string info = GetMessage(CreateTuple(lengthSame, firstDiff, expected, actual), message, (t) =>
         {
-            const int D = 4;
+            var (lengthSame, firstDiff, expected, actual) = t;
+            StringBuilder mBuilder = new();
+            if (!lengthSame) mBuilder.Append($"Length of string data is not equal: (expected) {expected.Length} != (actual) {actual.Length}");
+            if (firstDiff >= 0)
+            {
+                const int D = 4;
 
-            // Lower is inclusive, upper is exclusive.
-            message.Append("Strings differ at ").Append(firstDiff).Append('.')
-                .Append("Expected : "); SelectToCharStrings(message, expected[Math.Max(0, firstDiff - D)..firstDiff]);
-            message.Append("[["); SelectToCharString(message, expected[firstDiff]); message.Append("]]");
-            /**/
-            SelectToCharStrings(message, expected[Math.Min(expected.Length - 1, firstDiff + 1)..Math.Min(expected.Length, firstDiff + D)]);
+                // Lower is inclusive, upper is exclusive.
+                mBuilder.Append("Strings differ at ").Append(firstDiff).Append('.')
+                    .Append("Expected : "); SelectToCharStrings(mBuilder, expected[Math.Max(0, firstDiff - D)..firstDiff]);
+                mBuilder.Append("[["); SelectToCharString(mBuilder, expected[firstDiff]); mBuilder.Append("]]");
+                /**/
+                SelectToCharStrings(mBuilder, expected[Math.Min(expected.Length - 1, firstDiff + 1)..Math.Min(expected.Length, firstDiff + D)]);
 
-            message.Append('\n')
-                .Append("Actual : "); SelectToCharStrings(message, actual[Math.Max(0, firstDiff - D)..firstDiff]);
-            message.Append("[["); SelectToCharString(message, actual[firstDiff]); message.Append("]]");
-            /**/
-            SelectToCharStrings(message, actual[Math.Min(actual.Length - 1, firstDiff + 1)..Math.Min(actual.Length, firstDiff + D)]);
-        }
+                mBuilder.Append('\n')
+                    .Append("Actual : "); SelectToCharStrings(mBuilder, actual[Math.Max(0, firstDiff - D)..firstDiff]);
+                mBuilder.Append("[["); SelectToCharString(mBuilder, actual[firstDiff]); mBuilder.Append("]]");
+                /**/
+                SelectToCharStrings(mBuilder, actual[Math.Min(actual.Length - 1, firstDiff + 1)..Math.Min(actual.Length, firstDiff + D)]);
+            }
+            return mBuilder.ToString();
+        });
 
         bool passes = lengthSame && firstDiff < 0;
-        Assert.IsTrue(passes, $"Expected string data to equal '{expected}', got '{actual}'.\n{message}");
+        Assert.IsTrue(passes, $"Expected string data to equal '{expected}', got '{actual}'.\n{info}");
     }
 
     public static void HasFlag<T>(this Assert _, T @enum, T flag, string? message = null) where T : Enum
     {
-        Assert.IsTrue(@enum.HasFlag(flag), message ?? $"Expected enum <{@enum}> to have flag(s) <{flag}>");
+        Assert.IsTrue(@enum.HasFlag(flag), GetMessage<(T @enum, T flag)>((@enum, flag), message, (t) => $"Expected enum <{t.@enum}> to have flag(s) <{t.flag}>"));
     }
     private static string GetOrdinalNumber(int n)
     {
@@ -137,7 +207,7 @@ public static class AssertEx
     }
     private static string GetAllQueryMessage(int i, string? from, string? expected) =>
         $"{GetOrdinalNumber(i + 1)} element <{from}> did not match expected <{expected}> in collection.";
-    public static void AreAll<T>(this Assert _, IEnumerable<T> values, T value, string? message = null, IEqualityComparer<T>? comparer = null)
+    public static void AreAll<T>(this Assert _, T value, IEnumerable<T> values,  string? message = null, IEqualityComparer<T>? comparer = null)
     {
         comparer ??= EqualityComparer<T>.Default;
         int i = 0;
@@ -153,7 +223,7 @@ public static class AssertEx
             i++;
         }
     }
-    public static void AreAll<T>(this Assert _, ReadOnlySpan<T> values, T value, string? message = null, IEqualityComparer<T>? comparer = null)
+    public static void AreAll<T>(this Assert _, T value, ReadOnlySpan<T> values, string? message = null, IEqualityComparer<T>? comparer = null)
     {
         comparer ??= EqualityComparer<T>.Default;
         int i = 0;

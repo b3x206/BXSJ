@@ -1,11 +1,9 @@
-﻿#pragma warning disable IDE0005
-using System;
+﻿using System;
 using System.Text;
-using BX.SJ;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
-    internal sealed class Printer
+    public sealed class Printer
     {
         static void ReadInner(StringBuilder sb, SJReader reader, SJReader.Value root)
         {
@@ -100,4 +98,3 @@ namespace BX.SJ.Tests.Examples
         }
     }
 }
-#pragma warning restore IDE0005

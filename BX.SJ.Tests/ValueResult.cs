@@ -9,7 +9,7 @@ internal readonly struct ValueResult<T>
     public readonly bool IsOk => _err is null;
     public readonly bool GetError([NotNullWhen(true)] out Exception? err)
     {
-        if (!IsOk)
+        if (IsOk)
         {
             err = null;
             return false;
@@ -45,7 +45,7 @@ internal readonly struct ValueResult<T>
                 int errorPattern = s.IndexOf(ErrTk);
                 if (errorPattern >= 0)
                 {
-                    fallback = (T)(object)(s[0..errorPattern] + s[(errorPattern + ErrTk.Length)..]);
+                    fallback = (T)(object)$"{s[0..errorPattern]}{_err}{s[(errorPattern + ErrTk.Length)..]}";
                 }
             }
             return fallback;

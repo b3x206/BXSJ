@@ -1,11 +1,12 @@
-﻿using System.Diagnostics;
+﻿using System;
+using System.Diagnostics;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Extended demonstration for <see cref="SJWriter"/>, with it's non standard bxsj features.
     /// </summary>
-    sealed class WriterEx
+    public sealed class WriterEx
     {
         public static void TMain(string[] args)
         {

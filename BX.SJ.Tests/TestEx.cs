@@ -36,4 +36,7 @@ public static class TestEx
             }
         }
     }
+
+    public static char At(this string? s, int i, char fb = '\0') =>
+        i < 0 || i >= (s?.Length ?? 0) ? fb : s![i];
 }

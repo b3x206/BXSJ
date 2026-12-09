@@ -1,20 +1,17 @@
-﻿#nullable disable
-#pragma warning disable IDE0005
-using System;
-using System.Linq;
-using System.Diagnostics;
-using System.Collections;
+﻿using System;
 using System.Collections.Generic;
-using static BX.SJ.Tests.Examples.ReaderInspect;
+using System.Diagnostics;
+using System.Linq;
+using static BX.SJ.Examples.ReaderInspect;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Demonstrates the non-standard extensions other than the comments and the correct way of reading documents.
     /// <br>This is a more involved demo as it crams a <see cref="SJTree"/>-like structure to a 
     /// <see cref="Dictionary{TKey, TValue}"/> to inspect the objects a little easier.</br>
     /// </summary>
-    sealed class ReaderEx
+    public sealed class ReaderEx
     {
         public static void TMain(string[] args)
         {
@@ -75,7 +72,7 @@ namespace BX.SJ.Tests.Examples
                             }
                             break;
                         default:
-                            Assert.Fail($"Unexpected entry value on comment demo : '{relatedEntries}'");
+                            Debug.Fail($"Unexpected entry value on comment demo : '{relatedEntries}'");
                             return;
                     }
                 }
@@ -89,7 +86,7 @@ namespace BX.SJ.Tests.Examples
     ""otherKeyTypes"": [
         ""numbers"", ""booleans"", ""and null."",
         ""yeah, somewhat disappointing, but whatever recursing key would somewhat turn this into a new gate to hell"",
-        ""non-standard varieties of those values are supported (ex: 0x1234, 0b111010101, 0o727, etc.)""
+        ""non-standard varieties of those values are supported (ex: 0x1234, 0b111010101, 0o727, etc.) as long as you can parse it""
     ],
     true: ""true"",
     false: ""false"",
@@ -225,6 +222,3 @@ namespace BX.SJ.Tests.Examples
         }
     }
 }
-
-#pragma warning restore IDE0005
-#nullable restore

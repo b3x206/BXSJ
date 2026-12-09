@@ -1,4 +1,5 @@
 ﻿using static BX.SJ.Tests.TestData;
+using BX.SJ.Examples;
 
 namespace BX.SJ.Tests.Examples;
 

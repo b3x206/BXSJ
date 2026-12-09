@@ -1,20 +1,18 @@
-﻿#pragma warning disable IDE0005
-using System;
-using BX.SJ;
+﻿using System;
 
-namespace BX.SJ.Tests.Examples
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Basic demonstration of <see cref="SJReader"/>.
     /// </summary>
-    sealed class Reader
+    public sealed class Reader
     {
         public static void TMain(string[] args)
         {
             // Null, empty or whitespace string is an erroreneous case.
             // By default, BXSJ readers do not throw.
             // Throwing is useful if you are recursing and can't unwind the stack trivially, so there is an option to do that.
-            var emptyDatas = new string?[] { null, "", "    " };
+            var emptyDatas = new string[] { null, "", "    " };
             for (int i = 0; i < emptyDatas.Length; i++)
             {
                 var data = emptyDatas[i];
@@ -87,4 +85,3 @@ namespace BX.SJ.Tests.Examples
         }
     }
 }
-#pragma warning restore IDE0005

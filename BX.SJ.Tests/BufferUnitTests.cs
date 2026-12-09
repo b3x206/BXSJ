@@ -13,6 +13,7 @@ public sealed class BufferUnitTests
         // Add any new types here, alongside the expected SJBuffer type (for testing)
         // Make sure to use the Result try, so that we can check for constructor tests
         // SJBuffer is "RAII", meaning nothing should be allocated if the constructor throws
+        // ↑ TODO : Can be tested with a WeakReference
         return [
             (SJBuffer.Type.CharArray,       /**/ ValueResult<SJBuffer>.Try(() =>
                 SJBuffer.Allocated(capacity, maxCapacity))
@@ -33,6 +34,13 @@ public sealed class BufferUnitTests
             ),
         ];
     }
+    [TestMethod]
+    public void CreateFromInvalid()
+    {
+        // Add any special invalid constructor tests
+        Assert.Throws<ArgumentNullException>(() => SJBuffer.FromArray(null));
+        Assert.Throws<ArgumentNullException>(() => SJBuffer.FromBuilder(null));
+    }
     private static IEnumerable<(SJBuffer.Type type, SJBuffer buffer)> CreateBuffersWithTypes(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0) =>
         TryCreateBuffersWithTypes(capacity, maxCapacity).Select(bkv => (bkv.type, bkv.buffer.Unwrap()!));
     //private static IEnumerable<ValueResult<SJBuffer>> TryCreateAllBuffers(int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0) =>
@@ -49,6 +57,7 @@ public sealed class BufferUnitTests
             yield return [""];
             yield return ["Hello world!"];
             yield return [new string('A', SJConstants.MinBufferCapacity)];
+            yield return [new string('A', 16)];
             foreach (var s in TestData.BxsjDatas) yield return s;
             foreach (var s in TestData.JsonDatas) yield return s;
             foreach (var s in TestData.StringDatas) yield return s;
@@ -72,12 +81,12 @@ public sealed class BufferUnitTests
     [DataRow(4096)]
     public void WriteCharData(int count)
     {
-        const char Data = 'a';
+        const char WriteChar = 'a';
         foreach (var buffer in CreateAllBuffers()) using (buffer)
         {
-            for (int i = 0; i < count; i++) buffer.Append(Data);
+            for (int i = 0; i < count; i++) buffer.Append(WriteChar);
             var data = buffer.Data;
-            Assert.AreSequenceEqual(Enumerable.Repeat(Data, count).ToArray(), data, $"{buffer.type}");
+            Assert.AreSequenceEqual(Enumerable.Repeat(WriteChar, count).ToArray(), data, $"{buffer.type}");
         }
     }
     [TestMethod]
@@ -87,12 +96,14 @@ public sealed class BufferUnitTests
     [DataRow(4096)]
     public void WriteMultipleCharData(int count)
     {
-        const char Data = 'a';
+        const char WriteChar = 'a';
         foreach (var buffer in CreateAllBuffers()) using (buffer)
         {
-            buffer.Append(Data, count);
+            buffer.Append(WriteChar, count);
             var data = buffer.Data;
-            Assert.AreSequenceEqual(Enumerable.Repeat(Data, count).ToArray(), data, $"{buffer.type}");
+
+            Assert.AreEqual(data.Length, buffer.Length, $"{buffer.type}");
+            Assert.That.AreAll(WriteChar, data, $"{buffer.type} | {{0}}");
         }
     }
     [TestMethod]
@@ -102,6 +113,7 @@ public sealed class BufferUnitTests
         foreach (var buffer in CreateAllBuffers()) using (buffer)
         {
             buffer.Append(data);
+            Assert.AreEqual(data.Length, buffer.Length, $"{buffer.type}");
             Assert.AreEqual(data, new string(buffer.Data), $"{buffer.type}");
         }
     }
@@ -123,6 +135,25 @@ public sealed class BufferUnitTests
             Assert.HasCount(data.Length, span, $"{buffer.type}");
             data.CopyTo(span);
             Assert.AreEqual(data, new string(buffer.Data), $"{buffer.type}");
+        }
+    }
+    [TestMethod]
+    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    public void WriteStreamReaderData(string data)
+    {
+        Encoding enc = Encoding.UTF8;
+        byte[] u8Bytes = enc.GetBytes(data);
+        foreach (var buffer in CreateAllBuffers()) using (buffer)
+        {
+            using (new StopwatchScope($"{buffer.type}"))
+            {
+                using MemoryStream ms = new(u8Bytes, false);
+                using StreamReader sr = new(ms, enc, false);
+
+                buffer.Append(sr);
+                Assert.AreEqual(data.Length, buffer.Length, $"{buffer.type}");
+                Assert.AreEqual(data, new string(buffer.Data), $"{buffer.type}");
+            }
         }
     }
     [TestMethod]
@@ -183,6 +214,7 @@ public sealed class BufferUnitTests
                 break;
         }
     }
+
     [TestMethod]
     [DataRow(1)]
     [DataRow(4)]
@@ -242,7 +274,7 @@ public sealed class BufferUnitTests
     [DataRow(64, 63)]
     public void ExceedingMaxCapacityThrows(int count, int max)
     {
-        if (count <= max) throw new ArgumentException("Count should be larger than max", nameof(count));
+        if (count <= max) throw new ArgumentException("Count must be larger than max", nameof(count));
 
         // Create with invalid size
         foreach (var (t, buffer) in TryCreateBuffersWithTypes(capacity: count, maxCapacity: max))
@@ -253,7 +285,9 @@ public sealed class BufferUnitTests
         }
         foreach (var buffer in CreateAllBuffers(capacity: max, maxCapacity: max)) using (buffer)
         {
-            Assert.Throws<ArgumentException>(() => buffer.Append('a', count));
+            // PooledCharArray doesn't allocate the exact requested capacity
+            // (it can be > max), but maxCapacity must be respected
+            Assert.Throws<ArgumentException>(() => buffer.Append('a', count), $"{buffer.type}");
         }
     }
 
@@ -345,19 +379,19 @@ public sealed class BufferUnitTests
     {
         // Data
         buffer.Append(data);
-        buffer.Length = 1;    // Must be truncated to the last char     
-        Assert.AreEqual(data[0], buffer[0], $"{buffer.type} | [0]");
-        Assert.AreEqual(data[0], buffer.Data[0], $"{buffer.type} | Data[0]");
+        buffer.Length = 1;    // Must be truncated to the last char, or resize
+        Assert.AreEqual(data.At(0, '\0'), buffer[0], $"{buffer.type} | [0]");
+        Assert.AreEqual(data.At(0, '\0'), buffer.Data[0], $"{buffer.type} | Data[0]");
 
         buffer.Length = 32;   // Growing must reset the cache. Also sets to '\0'
-        Assert.AreEqual(data[0], buffer[0], $"{buffer.type} | [0]");
-        Assert.AreEqual(data[0], buffer.Data[0], $"{buffer.type} | Data[0]");
-        Assert.That.AreAll(buffer.Data[1..], '\0', $"{buffer.type} | [1..] {{0}}");
+        Assert.AreEqual(data.At(0, '\0'), buffer[0], $"{buffer.type} | [0]");
+        Assert.AreEqual(data.At(0, '\0'), buffer.Data[0], $"{buffer.type} | Data[0]");
+        Assert.That.AreAll('\0', buffer.Data[1..], $"{buffer.type} | [1..] {{0}}");
 
         // Indexer
         const char Home = '\u2302'; // Home
         buffer[1] = Home;           // Home
-        // Indexing buffer directly does not use the cache
+        // Indexing buffer directly does not use the cache..
         Assert.AreEqual(Home, buffer.Data[1], "Home");
     }
     [TestMethod]
@@ -389,6 +423,50 @@ public sealed class BufferUnitTests
             }
         }
     }
+    [TestMethod]
+    [DataRow(false, DisplayName = "No pooled cache (allocated)")]
+    [DataRow(true, DisplayName = "Pooled cache")]
+    public void StringBuilderWithLength(bool pooledCache)
+    {
+        foreach (var data in BufferStringTestDatas.Select(v => v[0]))
+        {
+            var sb = new StringBuilder().Append(data);
+            SJBuffer buffer = SJBuffer.FromBuilder(sb, pooledSbCache: pooledCache);
+            Assert.That.AreEqual(sb.ToString(), buffer.Data);
+
+            // Must update the buffer, even though the buffer is unaware :(
+            sb.Length--;
+            Assert.That.AreEqual(sb.ToString(), buffer.Data);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(TestData.AZaz09)]
+    [DataRow(TestData.JsonData1)]
+    [DataRow(TestData.DataEmojis)]
+    [DataRow(TestData.JsonDataStringContent)]
+    public void Indexer(string d)
+    {
+        foreach (var buffer in CreateAllBuffers()) using (buffer)
+        {
+            // get
+            buffer.Append(d);
+            for (int i = 0; i < d.Length; i++)
+            {
+                Assert.AreEqual(d[i], buffer[i], $"{buffer.type} | at {i}");
+            }
+            buffer.Clear();
+
+            // set
+            buffer.Length = d.Length;
+            for (int i = 0; i < d.Length; i++) buffer[i] = d[i];
+
+            // OOB
+            Assert.Throws<ArgumentOutOfRangeException>(() => buffer[-1]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => buffer[buffer.Length]);
+        }
+    }
+
     // General check to see whether if it throws or not on different buffer states.
     [TestMethod]
     public void TestToString()
@@ -526,6 +604,7 @@ public sealed class BufferUnitTests
             // static (b) => _ = b.Sliceable
             static (b) => _ = b[0],     // Indexers do require a length. But they throw the dispose error first
             static (b) => b[0] = '\0',
+            static (b) => _ = b[0],
             static (b) => b.ToString(),
             static (b) => b.TrimExcess(),
             // // static (b) => _ = b.type // is a field, so it never throws
@@ -534,6 +613,37 @@ public sealed class BufferUnitTests
 
         foreach (var buffer in CreateAllBuffers())
         {
+            buffer.Dispose();
+
+            for (int i = 0; i < throws.Length; i++)
+            {
+                Action<SJBuffer> @throw = throws[i];
+                Assert.Throws<InvalidOperationException>(
+                    () => @throw(buffer),
+                    $"Action at '{i + 1}' did not throw the expected exception."
+                );
+            }
+        }
+    }
+
+    [TestMethod]
+    public void DoesNotThrowAfterDispose()
+    {
+        // Add any method / property that doesn't throw after dispose
+        // ! : Parameters must be valid
+        Action<SJBuffer>[] throws = [
+            static (b) => _ = b.Capacity,
+            static (b) => _ = b.Length,
+            static (b) => _ = b.MaxCapacity,
+            static (b) => _ = b.SB,
+            static (b) => _ = b.Sliceable,
+            static (b) => _ = b.type,   // is a field, so it never throws
+            static (b) => _ = b.Version
+        ];
+
+        foreach (var buffer in CreateAllBuffers())
+        {
+            buffer.Length = 1;
             buffer.Dispose();
 
             for (int i = 0; i < throws.Length; i++)

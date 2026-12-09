@@ -1,9 +1,11 @@
-﻿namespace BX.SJ.Tests.Examples
+﻿using System;
+
+namespace BX.SJ.Examples
 {
     /// <summary>
     /// Demonstrates the capabilities of the <see cref="SJWriter"/>, using <see cref="SJStringWriter"/>.
     /// </summary>
-    sealed class Writer
+    public sealed class Writer
     {
         public static void TMain(string[] args)
         {
@@ -42,7 +44,7 @@
                 writer.Write(5);
             } // writer.EndArray();
               // ↑ The array will end automatically once you go out of using scope.
-            Console.WriteLine($"Result Array : {writer.ReadData()}");
+            Console.WriteLine($"Result Array : {new string(writer.ReadData())}");
 
             // To not throw here, reset before writing another root level object..
             writer.Reset();
@@ -86,7 +88,7 @@
               // ↑ The object will end automatically once you go out of using scope.
 
             // Output the resulting JSON like this: (ReadData)
-            Console.WriteLine($"Result Object : {writer.ReadData()}");
+            Console.WriteLine($"Result Object : {new string(writer.ReadData())}");
         }
     }
 }

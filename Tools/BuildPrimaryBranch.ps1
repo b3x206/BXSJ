@@ -34,16 +34,16 @@ Param (
     $MoveDirs = (
         # File | Directory | (Directory, PostProcessor, CopyWithPath, Exclude)
         'README.md',
-        'BX.SJ',
-        ('BX.SJ.Tests/Examples', {
-            Param($dir)
-            Get-ChildItem "*.cs" | Foreach-Object {
-                $file = $_
-                # This could be slow, but it will do for this basic instance.
-                # Group captures didn't work, this will do as each group doesn't contain any unique content.
-                ((Get-Content $file) -replace "namespace\s+BX\.SJ\.Tests\.Examples", "namespace BX.SJ.Examples") -replace "public\s+static\s+void\s+TMain", "static void Main" | Set-Content $file
-            }
-        }, $true, ('README.md'))
+        ('BX.SJ'), # TODO : Code to replace csproj data to exclude examples from compilation.
+        # ('BX.SJ.Tests/Examples', {
+        #     Param($dir)
+        #     Get-ChildItem "*.cs" | Foreach-Object {
+        #         $file = $_
+        #         # This could be slow, but it will do for this basic instance.
+        #         # Group captures didn't work, this will do as each group doesn't contain any unique content.
+        #         ((Get-Content $file) -replace "namespace\s+BX\.SJ\.Tests\.Examples", "namespace BX.SJ.Examples") -replace "public\s+static\s+void\s+TMain", "static void Main" | Set-Content $file
+        #     }
+        # }, $true, ('README.md'))
     ),
     [string] $TargetDir = '../sj',
     [string] $TargetBranch = 'master|main',
