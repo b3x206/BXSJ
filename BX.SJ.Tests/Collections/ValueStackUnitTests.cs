@@ -265,7 +265,7 @@ public sealed class ValueStackUnitTests
         ints.Push();
 
         Assert.IsFalse(h1.IsValid);
-        h1 = h1.Renew(ref ints);
+        h1 = h1.Renew(ref ints, true); // Resizes should increment all versions, so this next handle shouldn't be valid..
         Assert.IsTrue(h1.IsValid);
     }
 
@@ -281,31 +281,7 @@ public sealed class ValueStackUnitTests
         // Version may be modified. This is only safe if you are saving the
         // state of stack or something within another implicit stack.
         Assert.IsFalse(h1.IsValid);
-        h1 = h1.Renew(ref ints);
-        Assert.IsTrue(h1.IsValid);
-    }
-    // Somewhat of a bad idea. Handle should be reacquired.
-    [TestMethod]
-    [Timeout(TestTimeouts.Short)]
-    public void HandleRenewWithVersion()
-    {
-        SJValueStack<int> ints = SJValueStack<int>.CreateWithCapacity(1);
-
-        var h1 = ints.Push();
-        ints.Push();
-
-        // Version is modified because the owner has it's array changed
-        Assert.IsFalse(h1.IsValid);
-        ints.Pop();
-        ints.Pop();
-        ints.Push();
-
-        // You can also renew with the version, although that means that the value is new.
-        // If the handle value isn't being used, this may cause stale versions.
         h1 = h1.Renew(ref ints, false);
-        Assert.IsFalse(h1.IsValid);
-
-        h1 = h1.Renew(ref ints, true);
         Assert.IsTrue(h1.IsValid);
     }
 

@@ -3,7 +3,6 @@
 using BX.SJ.Collections;
 using System;
 using System.Buffers;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -23,6 +22,30 @@ namespace BX.SJ
             public WriteException(SJWriter writer) : base($"{writer.Error} | at char={writer.S.count}")
             { }
         }
+        public struct StateStackScope : IDisposable
+        {
+            private readonly SJWriter writer;
+            private readonly bool popOnError;
+            private bool disposed;
+
+            public StateStackScope(SJWriter writer, bool popOnError)
+            {
+                this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
+                disposed = writer.PushState() < 0;
+                this.popOnError = popOnError;
+            }
+
+            public void Dispose()
+            {
+                if (!disposed)
+                {
+                    if (!popOnError || writer.HasError) writer.PopState();
+
+                    disposed = true;
+                }
+            }
+        }
+
         [Flags]
         public enum Expect
         {
@@ -59,28 +82,27 @@ namespace BX.SJ
                 /// <summary>
                 /// Currently stored write index (used more like a "count").
                 /// </summary>
-                public int index;
+                public int count;
 
                 /// <summary>
                 /// Whether if this entry is valid or not.
                 /// </summary>
-                public readonly bool Valid => type != SJType.Error && type != SJType.End && index >= 0;
+                public readonly bool Valid => type != SJType.Error && type != SJType.End && count >= 0;
                 public Stacked(SJType type)
                 {
                     this.type = type;
-                    index = 0;
+                    count = 0;
                 }
                 public static implicit operator Stacked(SJType type) => new Stacked(type);
 
                 public override readonly string ToString()
                 {
                     if (!Valid) return $"[{base.ToString()}]";
-                    return $"[{base.ToString()}] type={type}, index={index}";
+                    return $"[{base.ToString()}] type={type}, count={count}";
                 }
             }
 
-            [EditorBrowsable(EditorBrowsableState.Never)]
-            public string _error;
+            internal string _error;
             public int count;
             public int depth
             {
@@ -116,11 +138,11 @@ namespace BX.SJ
                 stack.CopyTo(ref s.stack);
             }
 
-            public void MarkWrittenComment() => WrittenComment = true;
-            public void MarkWrittenCustomKey() => WrittenCustomKey = true;
-            public void MarkWrittenCustomValue() => WrittenCustomValue = true;
-            public void MarkWrittenType() => WrittenType = true;
-            public void MarkWrittenTrailingComma() => WrittenTrailingComma = true;
+            internal void MarkWrittenComment() => WrittenComment = true;
+            internal void MarkWrittenCustomKey() => WrittenCustomKey = true;
+            internal void MarkWrittenCustomValue() => WrittenCustomValue = true;
+            internal void MarkWrittenType() => WrittenType = true;
+            internal void MarkWrittenTrailingComma() => WrittenTrailingComma = true;
             public void Reset()
             {
                 stack.Clear(false);
@@ -475,7 +497,7 @@ namespace BX.SJ
             ref var top = ref S.stack.PeekValue();
             if (top.Valid)
             {
-                if ((S.expect & Expect.Comma) == Expect.Comma && top.index > 0)
+                if ((S.expect & Expect.Comma) == Expect.Comma && top.count > 0)
                 {
                     Append(',');
                     S.expect &= ~Expect.Comma;
@@ -484,7 +506,7 @@ namespace BX.SJ
                 // keys shouldn't affect the write index as it's a pair
                 if ((S.expect & Expect.Key) != Expect.Key)
                 {
-                    top.index++;
+                    top.count++;
                 }
             }
 
@@ -520,9 +542,9 @@ namespace BX.SJ
             // Needed regardless as format is "postfix" to the previous value.
             PrepareFormat();
         }
-        private void PrepareEndValue(int prevIndex)
+        private void PrepareEndValue(int prevCount)
         {
-            if (indentSize > 0 && prevIndex > 0)
+            if (indentSize > 0 && prevCount > 0)
             {
                 Append('\n');
                 WriteIndent(S.depth);
@@ -736,7 +758,7 @@ namespace BX.SJ
             // Can end object
             S.expect = Expect.None;
 
-            int prevIndex = S.stack.PopValue().index;
+            int prevCount = S.stack.PopValue().count;
             ref var top = ref S.stack.PeekValue();
 
             if (S.depth <= 0)
@@ -757,10 +779,10 @@ namespace BX.SJ
                     default:
                         return Self($"Invalid top state type {top.type}");
                 }
-                if (top.index > 0) S.expect |= Expect.Comma;
+                if (top.count > 0) S.expect |= Expect.Comma;
             }
 
-            PrepareEndValue(prevIndex);
+            PrepareEndValue(prevCount);
             S.fmtExpect = FormatExpect.NewlineIndent;
 
             Append('}');
@@ -795,7 +817,7 @@ namespace BX.SJ
 
             S.expect = Expect.None;
 
-            int prevIndex = S.stack.PopValue().index;
+            int prevCount = S.stack.PopValue().count;
             ref var top = ref S.stack.PeekValue();
 
             if (S.depth <= 0)
@@ -817,10 +839,10 @@ namespace BX.SJ
                     default:
                         return Self($"Invalid top state type {top.type}");
                 }
-                if (top.index > 0) S.expect |= Expect.Comma;
+                if (top.count > 0) S.expect |= Expect.Comma;
             }
 
-            PrepareEndValue(prevIndex);
+            PrepareEndValue(prevCount);
             S.fmtExpect = FormatExpect.NewlineIndent;
 
             Append(']');
@@ -1337,6 +1359,13 @@ namespace BX.SJ
             int pos = _stateStack.Count;
             return pos;
         }
+        /// <summary>
+        /// Starts a <see cref="SJWriter"/> transaction, which will reset if this state is disposed.
+        /// </summary>
+        /// <param name="popIfError">Only pop if there is an error. Otherwise pop the state scope regardless.</param>
+        /// <exception cref="WriteException"></exception>
+        /// <exception cref="InvalidOperationException"></exception>
+        public StateStackScope UseState(bool popIfError = false) => new StateStackScope(this, popIfError);
 
         /// <summary>
         /// Resets the writer to the default state. This also removes any stacked state if present.

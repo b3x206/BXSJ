@@ -55,7 +55,7 @@ namespace BX.SJ.Examples
                     switch (relatedEntries.i.type)
                     {
                         case SJType.Comment:
-                            Console.WriteLine($"Comment (of resolution) says: <{new string(relatedEntries.Slice())}>");
+                            Console.WriteLine($"Comment (of resolution) says: <{new string(relatedEntries.TrySlice())}>");
                             break;
                         case SJType.Object:
                             // We know what the children for this is.
@@ -68,7 +68,7 @@ namespace BX.SJ.Examples
                             {
                                 // Keys are appended only to the dictionary, these will provide the value:
                                 var childValue = child.Value.NonMetaValue;
-                                Console.WriteLine($"Value at path <{child.Key}> = <{new string(childValue.Slice())}>");
+                                Console.WriteLine($"Value at path <{child.Key}> = <{new string(childValue.TrySlice())}>");
                             }
                             break;
                         default:

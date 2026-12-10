@@ -1,12 +1,11 @@
 ﻿using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace BX.SJ.Tests;
 
 public static class AssertEx
 {
-    // Interesting that this value is lacking..
+    // Interesting that this type is lacking..
     private ref struct RefTuple<T1, T2>(T1 item1, T2 item2)
         where T1 : allows ref struct
         where T2 : allows ref struct
@@ -82,7 +81,32 @@ public static class AssertEx
 
         return message;
     }
+    private static string GetMessage(string? message, Func<string>? fn)
+    {
+        if (string.IsNullOrEmpty(message)) return fn?.Invoke() ?? "<no message>";
 
+        const string Tk = "{0}";
+        int fmtIndex = message.IndexOf(Tk);
+        if (fmtIndex >= 0)
+        {
+            return $"{message[0..fmtIndex]}{fn?.Invoke()}{message[(fmtIndex + Tk.Length)..]}";
+        }
+
+        return message;
+    }
+    private static string GetMessage(string? message, string? fn)
+    {
+        if (string.IsNullOrEmpty(message)) return fn ?? "<no message>";
+
+        const string Tk = "{0}";
+        int fmtIndex = message.IndexOf(Tk);
+        if (fmtIndex >= 0)
+        {
+            return $"{message[0..fmtIndex]}{fn}{message[(fmtIndex + Tk.Length)..]}";
+        }
+
+        return message;
+    }
     public static void IsNullOrEmpty(this Assert _, string? data) => IsNullOrEmpty(_, data, null);
     public static void IsNullOrEmpty(this Assert _, string? data, string? message)
     {
@@ -238,5 +262,36 @@ public static class AssertEx
             }
             i++;
         }
+    }
+
+    // SJ Specific
+    // * SJReader uses errors on it's control flow, so we should test that.
+    // * It doesn't make much sense to test noexcept in SJWriter, as it does not use errors for it's control flow
+    public static void HasError(this Assert _, Action<SJReader> test, string? message = null)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        var r = new SJReader();
+        test(r);
+        HasError(_, r, message);
+    }
+    public static void HasError(this Assert _, Func<SJReader> reader, string? message = null)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        HasError(_, reader(), message);
+    }
+    public static void HasError(this Assert _, SJReader reader, string? message = null)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        Assert.IsTrue(reader.HasError, GetMessage(message, $"Reader does not have any error (for noexcept test). Error value:<{reader.Error}>"));
+    }
+    public static void NotHasError(this Assert _, Func<SJReader> reader, string? message = null)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        NotHasError(_, reader(), message);
+    }
+    public static void NotHasError(this Assert _, SJReader reader, string? message = null)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        Assert.IsFalse(reader.HasError, GetMessage(message, $"Reader does not have any error (for noexcept test). Error value:<{reader.Error}>"));
     }
 }

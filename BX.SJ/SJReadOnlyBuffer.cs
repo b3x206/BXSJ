@@ -109,6 +109,7 @@ namespace BX.SJ
                 case Type.Memory:
                     return memory.Equals(other.memory);
                 case Type.CharArray:
+                case Type.CopiedMemory:
                 case Type.CopiedCharArray:
                 case Type.CopiedBuffer:
                     return ReferenceEquals(arrData, other.arrData);

@@ -28,7 +28,7 @@ namespace BX.SJ.Examples
             writer.WriteComment("Interoperability machine broke", pad: '_', newlineImmediately: false);
             // ↓ Will write "//↑ jSON 😭\n"
             writer.WriteCommentLine("↑ jSON 😭", prefixPad: '\0'); // Prefix pad cannot be \r, \n or \0. It is silently ignored and no pad is done
-            Console.WriteLine(writer.ReadData());
+            Console.WriteLine(new string(writer.ReadData()));
 
             // Comment lines can be written after the document has ended:
             writer.Write(1234.1234f);
@@ -44,7 +44,7 @@ namespace BX.SJ.Examples
 
             // The state will have it's "written comment" marked:
             Console.WriteLine($"Has written comment: {writer.S.WrittenComment}");
-            Console.WriteLine($"Final state: {writer.ReadData()}");
+            Console.WriteLine($"Final state: {new string(writer.ReadData())}");
             writer.Reset();
 
             // The trailing comma only occurs on one condition : A comment does not defer the comma per user's input. Let's demo this with an array.
@@ -62,7 +62,7 @@ namespace BX.SJ.Examples
                 writer.WriteCommentLine("Unexpectedly, the dev lied to us!", hasNextValue: true);
             } // The "allowTrailingComma" check will be done here.
             Console.WriteLine($"Has trailing comma: {writer.S.WrittenTrailingComma}");
-            Console.WriteLine($"Final state: {writer.ReadData()}");
+            Console.WriteLine($"Final state: {new string(writer.ReadData())}");
             writer.Reset();
 
             // Other key types allowed are any SJ type that isn't recursive.
@@ -89,7 +89,7 @@ namespace BX.SJ.Examples
                 // writer.WriteBool(true);
             }
             Console.WriteLine($"Has custom key: {writer.S.WrittenCustomKey}");
-            Console.WriteLine($"Final state: {writer.ReadData()}");
+            Console.WriteLine($"Final state: {new string(writer.ReadData())}");
             writer.Reset();
 
             // Type prefixes can be written as extra metadata.
@@ -99,7 +99,7 @@ namespace BX.SJ.Examples
             if ((bool)writer.WriteType("Root2"))
             {
                 writer.WriteNumber(1234.1234f);
-                Assert.Fail("You normally can't write two types at once");
+                Debug.Fail("You normally can't write two types at once");
             }
             else
             {
@@ -150,7 +150,7 @@ namespace BX.SJ.Examples
                 writer.WriteNull(); // :shrug:
             }
             Console.WriteLine($"Has type literals (or types): {writer.S.WrittenType}");
-            Console.WriteLine($"Final state: {writer.ReadData()}");
+            Console.WriteLine($"Final state: {new string(writer.ReadData())} {{0}}");
 
             // Note : If errors are ignored, SJWriter keeps writing :P
             // Unwinding an erroreneous implicit stack is easier with exceptions,

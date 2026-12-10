@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Buffers;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Text;
 
@@ -169,7 +168,7 @@ namespace BX.SJ
             get
             {
                 CheckDisposed();
-                if (i < 0 || i > Length)
+                if (i < 0 || i >= Length)
                     throw new ArgumentOutOfRangeException(nameof(i), i, "Index was out of range");
 
                 return type switch
@@ -183,7 +182,7 @@ namespace BX.SJ
             set
             {
                 CheckDisposed();
-                if (i < 0 || i > Length)
+                if (i < 0 || i >= Length)
                     throw new ArgumentOutOfRangeException(nameof(i), i, "Index was out of range");
 
                 switch (type)
@@ -225,7 +224,7 @@ namespace BX.SJ
                     this.pooledSbCache = pooledSbCache;
                     break;
                 case Type.CharArray:
-                    arrData = new char[capacity];
+                    arrData = capacity <= 0 ? Array.Empty<char>() : new char[capacity];
                     break;
                 case Type.PooledCharArray:
                     arrData = ArrayPool<char>.Shared.Rent(capacity);

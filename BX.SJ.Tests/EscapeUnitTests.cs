@@ -7,7 +7,7 @@ namespace BX.SJ.Tests;
 public sealed class EscapeUnitTests
 {
     // TODO (4.1?)
-    // * Char-by-char checking is slow, but removing that would make the source code incomprehensible.
+    // * Char-by-char checking is "slow", but removing that would make the source code incomprehensible.
     static void TestEscapeUnescape(string? content)
     {
         // Make the conditions more realistic in that regard as how it's used
@@ -100,10 +100,19 @@ public sealed class EscapeUnitTests
         Assert.DoesNotContain(char.IsControl, SJEscape.Escape(cc), "Escape must not contain any control characters");
         // Contains '\' and '"', but not control characters.
     }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void AcceptsNullData()
+    {
+        Assert.That.IsNullOrEmpty(SJEscape.Escape(""));
+        Assert.That.IsNullOrEmpty(SJEscape.Unescape(""));
+        Assert.That.IsNullOrEmpty(SJEscape.Escape(null));
+        Assert.That.IsNullOrEmpty(SJEscape.Unescape(null));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
-    [DynamicData(nameof(InvalidEscapeDatas), typeof(TestData))]
+    [DynamicData(nameof(InvalidUnescapeDatas), typeof(TestData))]
     public void Invalid(string data) => TestEscapeUnescape(data);
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -117,7 +126,7 @@ public sealed class EscapeUnitTests
     }
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
-    [DynamicData(nameof(InvalidEscapeDatas), typeof(TestData))]
+    [DynamicData(nameof(InvalidUnescapeDatas), typeof(TestData))]
     public void InvalidEscapesThrow(string data) => 
         Assert.Throws<ArgumentException>(() => SJEscape.Unescape(data, allowInvalidEscapes: false));
 }

@@ -50,15 +50,22 @@ namespace BX.SJ
             if (index >= chars.Length) return fb;
             return chars[index];
         }
+        internal enum EndResult
+        {
+            None, MaxStride, End
+        }
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NextNonWhiteSpace(this ReadOnlySpan<char> chars, ref int i, int maxStride)
+        internal static EndResult NextNonWhiteSpace(this ReadOnlySpan<char> chars, ref int i, int maxStride)
         {
             int c = 0;
             while (
                 (maxStride <= 0 || c++ < maxStride) &&
                 i < chars.Length && char.IsWhiteSpace(chars[i])
             ) i++;
-            return (maxStride <= 0 || c < maxStride) && i < chars.Length;
+
+            if (maxStride > 0 && c >= maxStride) return EndResult.MaxStride;
+            if (i >= chars.Length) return EndResult.End;
+            return EndResult.None;
         }
     }
 }

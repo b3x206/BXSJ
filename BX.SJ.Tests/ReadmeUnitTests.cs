@@ -95,7 +95,7 @@ public sealed class ReadmeUnitTests
         position = Vector3.Zero;
 
         SJBuffer data = writer.DataBuffer;
-        var reader = new SJReader().SetData(data);
+        var reader = new SJReader(data);
         position = ReadVector3(reader, reader.Read());
 
         // Use ReadData to read the resulting string.
@@ -259,6 +259,9 @@ public sealed class ReadmeUnitTests
     // 6: New feature that is tested elsewhere
 
     // - Migration 2.x -> 3.x
-    // *: Change that the compiler will error out for
+    // *: All changes are minor, and that the compiler will error out for
+
+    // - Migration 2.x -> 4.x
+    // *: uhhh.... A lot of changes. But base behaviour is consistent.
 #pragma warning restore IDE0059 // Unnecessary assignment of a value
 }

@@ -430,12 +430,14 @@ public sealed class BufferUnitTests
     {
         foreach (var data in BufferStringTestDatas.Select(v => v[0]))
         {
+            if (string.IsNullOrEmpty(data)) continue; // Does not work because we reduce the length.
+
             var sb = new StringBuilder().Append(data);
             SJBuffer buffer = SJBuffer.FromBuilder(sb, pooledSbCache: pooledCache);
             Assert.That.AreEqual(sb.ToString(), buffer.Data);
 
             // Must update the buffer, even though the buffer is unaware :(
-            sb.Length--;
+            buffer.Length--;
             Assert.That.AreEqual(sb.ToString(), buffer.Data);
         }
     }
@@ -592,23 +594,16 @@ public sealed class BufferUnitTests
             static (b) => b.Append("0"),
             static (b) => b.AppendSpan(1),
             static (b) => b.Capacity = 4,
-            // static (b) => _ = b.Capacity,
             static (b) => b.Clear(),
             static (b) => b.CopyTo([]),
             static (b) => b.TryCopyTo([]),
             static (b) => _ = b.Data,
             static (b) => b.EnsureCapacity(4),
             static (b) => b.Length = 1, // Read only length/capacity after dispose does not throw and returns -1
-            // static (b) => _ = b.MaxCapacity,
-            // static (b) => _ = b.SB
-            // static (b) => _ = b.Sliceable
             static (b) => _ = b[0],     // Indexers do require a length. But they throw the dispose error first
             static (b) => b[0] = '\0',
-            static (b) => _ = b[0],
             static (b) => b.ToString(),
             static (b) => b.TrimExcess(),
-            // // static (b) => _ = b.type // is a field, so it never throws
-            // static (b) => _ = b.Version
         ];
 
         foreach (var buffer in CreateAllBuffers())
@@ -631,7 +626,7 @@ public sealed class BufferUnitTests
     {
         // Add any method / property that doesn't throw after dispose
         // ! : Parameters must be valid
-        Action<SJBuffer>[] throws = [
+        Action<SJBuffer>[] notThrows = [
             static (b) => _ = b.Capacity,
             static (b) => _ = b.Length,
             static (b) => _ = b.MaxCapacity,
@@ -646,13 +641,9 @@ public sealed class BufferUnitTests
             buffer.Length = 1;
             buffer.Dispose();
 
-            for (int i = 0; i < throws.Length; i++)
+            for (int i = 0; i < notThrows.Length; i++)
             {
-                Action<SJBuffer> @throw = throws[i];
-                Assert.Throws<InvalidOperationException>(
-                    () => @throw(buffer),
-                    $"Action at '{i + 1}' did not throw the expected exception."
-                );
+                notThrows[i](buffer);
             }
         }
     }

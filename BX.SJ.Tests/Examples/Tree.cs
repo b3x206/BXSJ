@@ -4,8 +4,6 @@
 #pragma warning disable IDE0057
 #nullable disable
 
-using BX.SJ;
-using System;
 using System.Globalization;
 
 namespace BX.SJ.Tests.Examples

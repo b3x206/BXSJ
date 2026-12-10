@@ -1,7 +1,6 @@
 ﻿#pragma warning disable IDE1006
 using BX.SJ.Collections;
 using System;
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 namespace BX.SJ
@@ -33,19 +32,20 @@ namespace BX.SJ
     /// <summary>
     /// Inferred type variant, containing more information about the value.
     /// </summary>
-    public enum SJTypeVariant : int // ! May change in future versions.
+    public enum SJTypeVariant : int // ! Underlying type may change in future versions.
     {
-        // TODO :
-        // * More variant infers
-        //   * More numbers
-        //   * Empty (Could also work for object, but that must be yielded to "IterateObject"/"IterateArray")
         None,
 
         // Values
+        // TODO : More numbers and more accurate.
         ScientificNumber,
         FloatNumber,
         HexNumber,
         OctalNumber,
+
+        // Only applicable to Key (String), String, Object and Array. Whitespace is not empty.
+        // N/A to Types and rest of the entries.
+        Empty,
 
         // Metadata
         MultiComment,
@@ -91,7 +91,13 @@ namespace BX.SJ
                 }
             }
         }
-
+        [Flags]
+        public enum Expect
+        {
+            None = 0, Key = 1 << 0, Colon = 1 << 1, Comma = 1 << 2, NotType = 1 << 3,
+        }
+        // It's annoying to repeat the methods for the Value types.
+        // Alternative would slow the code down (interfaces), would be ugly (static utility class), or is unfeasible (again, interfaces on ref struct)
         public struct ValueInfo
         {
             public SJType type, prevType;
@@ -243,12 +249,6 @@ namespace BX.SJ
 
             public override readonly string ToString() => i.ToString();
         }
-
-        [Flags]
-        public enum Expect
-        {
-            None = 0, Comma = 1 << 0, Key = 1 << 1, Colon = 1 << 2, NotType = 1 << 3,
-        }
         public struct State
         {
             public struct Stacked
@@ -281,8 +281,7 @@ namespace BX.SJ
                 }
             }
 
-            [EditorBrowsable(EditorBrowsableState.Never)]
-            public string _error;
+            internal string _error;
             public int depth
             {
                 readonly get => stack.Count;
@@ -356,7 +355,11 @@ namespace BX.SJ
         /// (If for example your input tries to have too many whitespace)
         /// <br>Set to 0 &lt;= to set as infinite.</br>
         /// </summary>
-        public int maxConsecutiveWhitespace = 0;
+        /// <remarks>
+        /// Not a strict limit, captured + combined tokens or yields
+        /// to the next read (after stopping in a whitespace token) may cause double or triple whitespace read of this limit.
+        /// </remarks>
+        public int maxConsecutiveWhitespaces = 0;
         /// <summary>
         /// Maximum entry count within an object or array.
         /// <br>Set to 0 &lt;= to set as infinite.</br>
@@ -368,6 +371,10 @@ namespace BX.SJ
         /// <br><c>/* &lt;-- until end token, not stacked --&gt; */</c></br>
         /// </summary>
         public bool allowComments = false;
+        /// <summary>
+        /// Trims any captures of <see cref="SJType.Comment"/>.
+        /// </summary>
+        public bool trimComments = true;
         /// <summary>
         /// Allows primitive key types (<see cref="SJType.Number"/>, etc.)
         /// <br>Recursive key types such as <see cref="SJType.Object"/> are not supported.</br>
@@ -422,7 +429,7 @@ namespace BX.SJ
         public SJReader SetData(SJReadOnlyBuffer buffer)
         {
             // Exact buffers may never equal each other (especially in a reference context)
-            // Use Equals instead.
+            // Use IEquatable override instead.
             if (_buffer.Equals(buffer)) return this;
 
             _buffer = buffer;
@@ -582,8 +589,9 @@ namespace BX.SJ
             }
             return SJConstants.Literal.None;
         }
-        private int GetStringLiteralRange(ReadOnlySpan<char> data)
+        private int GetStringLiteralRange(ReadOnlySpan<char> data, out SJTypeVariant v)
         {
+            v = default;
 #if DEBUG
             if (data.At(S.current) != '"') return WithError(-1, "Called ValidateStringLiteral without reaching '\"'");
 #endif
@@ -591,9 +599,9 @@ namespace BX.SJ
             bool escaped = false;
 
             int l = 0;
-            while (true)
+            for (; ; l++)
             {
-                if (maxDataLength > 0 && ++l > maxDataLength)
+                if (maxDataLength > 0 && l > maxDataLength)
                 {
                     return WithError(-1, "Exceeded data length limit per value.");
                 }
@@ -615,7 +623,11 @@ namespace BX.SJ
                         escaped = !escaped;
                         break;
                     case '"':
-                        if (!escaped) return S.current++;
+                        if (!escaped)
+                        {
+                            if (l <= 0) v = SJTypeVariant.Empty;
+                            return S.current++;
+                        }
                         escaped = false;
                         break;
 
@@ -765,8 +777,11 @@ namespace BX.SJ
                     break;
             }
             // End has to be inclusive of the last non-ws character.
-            while (start != end && start < data.Length && char.IsWhiteSpace(data[start])) start++;
-            while (start != end && end > 0 && char.IsWhiteSpace(data[end - 1])) end--;
+            if (trimComments)
+            {
+                while (start != end && start < data.Length && char.IsWhiteSpace(data[start])) start++;
+                while (start != end && end > 0 && char.IsWhiteSpace(data[end - 1])) end--;
+            }
 
             return (start, end);
         }
@@ -784,14 +799,18 @@ namespace BX.SJ
             // Note : Whitespace is limited to non-unicode ones.
             // .. Though there are probably multi byte whitespace.
             // Eh. This isn't too important, we aren't iterating rune / code points.
-            data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace);
+            switch (data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespaces))
+            {
+                case SJConstants.EndResult.MaxStride: return WithError((-1, -1), "Exceeded whitespace limit");
+                default: break;
+            }
 
             // Check for string literal starting with '"'
             if (data.AtUpper(S.current) == '"')
             {
                 start = S.current + 1;
                 variant = SJTypeVariant.TypeString;
-                end = GetStringLiteralRange(data);
+                end = GetStringLiteralRange(data, out _);
                 if (end < 0) return (-1, -1);     // An error was already set
             }
             else
@@ -822,8 +841,11 @@ namespace BX.SJ
             }
 
             // Skip whitespace
-            data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace);
-
+            switch (data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespaces))
+            {
+                case SJConstants.EndResult.MaxStride: return WithError((-1, -1), "Exceeded whitespace limit");
+                default: break;
+            }
             // Must end with ')'
             if (data.AtUpper(S.current++) != ')')
             {
@@ -981,9 +1003,14 @@ namespace BX.SJ
                 // So return whether if we can move next or not alongside the positions moved.
                 // Note : This may cause whitespace only documents to be considered valid
                 //        This isn't a quirk I want, so count the amount of values captured.
-                if (!data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespace))
+                switch (data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespaces))
                 {
-                    goto _Top;
+                    case SJConstants.EndResult.MaxStride:
+                        Error = "Exceeded whitespace limit";
+                        goto _Top;
+                    case SJConstants.EndResult.End:
+                        goto _Top;
+                    default: break;
                 }
                 ch = data.At(S.current);
             }
@@ -1139,10 +1166,23 @@ namespace BX.SJ
                 {
                     goto _Top;
                 }
+
                 // Push the value and set expectations after checking according to the previous one
                 // The expectations will be updated accordingly when the value is popped.
                 S.stack.PushValue(result.i.type);
                 S.expect = isObject ? Expect.Key : Expect.None;
+
+                // Peek the variant type
+                switch (data.NextNonWhiteSpace(ref S.current, maxConsecutiveWhitespaces))
+                {
+                    case SJConstants.EndResult.MaxStride:
+                        Error = "Exceeded whitespace limit";
+                        goto _Top;
+                    case SJConstants.EndResult.End:
+                        goto _Top;
+                    default: break;
+                }
+                if (data[S.current] == (isObject ? '}' : ']')) result.i.variant = SJTypeVariant.Empty;
             }
             // Parse : Number (technically, hex and binary is supported if prefixed with 0x)
             else if (char.IsDigit(ch) || ch == '-')
@@ -1161,7 +1201,7 @@ namespace BX.SJ
             {
                 result.i.type = SJType.String;
                 result.i.start = S.current + 1; // Skip '"'
-                result.i.end = GetStringLiteralRange(data);
+                result.i.end = GetStringLiteralRange(data, out result.i.variant);
                 if (result.i.end < 0) goto _Top;
 
                 if (!UpdateState(ref result))

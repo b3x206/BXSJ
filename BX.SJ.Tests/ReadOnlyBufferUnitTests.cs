@@ -8,7 +8,7 @@ public sealed class ReadOnlyBufferUnitTests
     // This class is noticeably simpler, although has more footguns
     private static IEnumerable<SJReadOnlyBuffer> CreateAllBuffers(string? data, out SJBuffer parent)
     {
-        parent = SJBuffer.Allocated(); // Use the one without any disposable resource
+        parent = SJBuffer.Allocated(data?.Length ?? 0); // Use the one without any disposable resource
         parent.Append(data);
 
         return [
@@ -23,9 +23,26 @@ public sealed class ReadOnlyBufferUnitTests
             new SJReadOnlyBuffer(parent, true),
         ];
     }
+    [TestMethod]
+    public void CreateFromInvalid()
+    {
+        // Add any special invalid constructor tests
+        Assert.Throws<ArgumentNullException>(() => new SJReadOnlyBuffer((SJBuffer?)null, false));
+        Assert.Throws<ArgumentNullException>(() => new SJReadOnlyBuffer((SJBuffer?)null, true));
+    }
     private static IEnumerable<SJReadOnlyBuffer> CreateAllBuffers(string? data) => CreateAllBuffers(data, out _);
 
     public static IEnumerable<string[]> BufferStringTestDatas
+    {
+        get
+        {
+            foreach (var lb in LiteBufferStringTestDatas) yield return lb;
+            foreach (var s in TestData.BxsjDatas) yield return s;
+            foreach (var s in TestData.JsonDatas) { if (!ReferenceEquals(s, TestData.JsonData1)) yield return s; }
+            foreach (var s in TestData.StringDatas) yield return s;
+        }
+    }
+    public static IEnumerable<string[]> LiteBufferStringTestDatas
     {
         get
         {
@@ -33,9 +50,8 @@ public sealed class ReadOnlyBufferUnitTests
             yield return ["Hello world!"];
             yield return [new string('A', SJConstants.MinBufferCapacity)];
             yield return [new string('A', 16)];
-            foreach (var s in TestData.BxsjDatas) yield return s;
-            foreach (var s in TestData.JsonDatas) yield return s;
-            foreach (var s in TestData.StringDatas) yield return s;
+            yield return [TestData.JsonData1];
+            yield return [TestData.EscapeContent];
         }
     }
     public static string? StringDatasDisplayName(MethodInfo _, object[] arg)
@@ -62,7 +78,7 @@ public sealed class ReadOnlyBufferUnitTests
     }
 
     [TestMethod]
-    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
     public void IsValid(string data)
     {
         foreach (SJReadOnlyBuffer buffer in CreateAllBuffers(data, out var p))
@@ -214,20 +230,46 @@ public sealed class ReadOnlyBufferUnitTests
     [DataRow("a")]
     [DataRow("aaaaaaaaaaaaaaaaaa")]
     [DataRow(TestData.AZaz09)]
-    public void Slice(string? data)
+    public void Slice(string data)
     {
+        ArgumentException.ThrowIfNullOrEmpty(data);
         foreach (SJReadOnlyBuffer buffer in CreateAllBuffers(data, out var parentBuf))
         {
             // Basic slices
             Assert.That.AreEqual(data, buffer.Slice(0), $"{buffer.type} | {{0}}");
+            Assert.That.AreEqual([], buffer.Slice(buffer.Length), $"{buffer.type} | {{0}}");
+            Assert.That.AreEqual(
+                data is null ? [] : data.AsSpan(buffer.Length / 2),
+                buffer.Slice(buffer.Length / 2), $"{buffer.type} | {{0}}"
+            );
+            Assert.That.AreEqual(
+                data is null ? [] : data.AsSpan(buffer.Length / 2, 1),
+                buffer.Slice(buffer.Length / 2, 1), $"{buffer.type} | {{0}}"
+            );
 
             // Invalid slices (must throw)
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(-1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(buffer.Length + 1));
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(0, -1));
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(0, buffer.Length + 1));
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(-1, 1));
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(buffer.Length, 1));
             Assert.Throws<ArgumentOutOfRangeException>(() => buffer.Slice(1, buffer.Length));
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    public void Equals(string? data)
+    {
+        foreach (var buffer in CreateAllBuffers(data))
+        {
+            Assert.IsTrue(buffer.Equals(buffer), $"{buffer.type}");
+            foreach (var other in CreateAllBuffers("\0"))
+            {
+                // string.Empty is interned, so use '\0' in the buffer
+                Assert.IsFalse(buffer.Equals(other), $"{buffer.type}");
+            }
         }
     }
 }

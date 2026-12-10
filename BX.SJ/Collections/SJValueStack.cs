@@ -120,7 +120,7 @@ namespace BX.SJ.Collections
             /// Renews handle if the previously pointed stack is known to be valid, but has wrong heap reference.
             /// <br>This can happen if the stack resizes.</br>
             /// </summary>
-            public readonly Handle Renew(ref SJValueStack<T> v, bool withCurrentVersion = true)
+            public readonly Handle Renew(ref SJValueStack<T> v, bool keepVersion = true)
             {
                 // This could have been mitigated with a `readonly ref` to the
                 // `readonly SJValueStack<T>`, but C# rightfully requests that
@@ -130,7 +130,7 @@ namespace BX.SJ.Collections
                 // return the borrow of the struct itself, not some other struct.
                 // But it could be assumed that it's some other struct in the context of it being called)
                 int ver = version;
-                if (!withCurrentVersion)
+                if (!keepVersion)
                 {
                     if (index >= 0 && index < v._stack.Length) ver = v._stack[index].version;
                     if (ver != version) return Stub();

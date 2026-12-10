@@ -24,8 +24,9 @@ _(all tests pass, benchmarks are consistent, slightly worse or slightly improved
   * [X] If the `Span<char>` that is to be provided is a heap buffer, we can use `SetData` or a generic heap resource that is Span-like (`Memory<char>`, but that has low performance and could be non-contiguous).
   * [X] ~~OR Including the data source for every call isn't exactly a nice design. Perhaps `SJWriter` can have it's own "StringBuilder", or data is queued and must be flushed into the span..~~
 * [ ] Unit tests for
-  * [ ] `SJBuffer` / `SJReadOnlyBuffer`
+  * [X] `SJBuffer` / `SJReadOnlyBuffer`
   * [ ] Span reading
+  * [ ] `SJReader` variants
   * [X] ~~Span writing~~
 ## Examples
 
@@ -61,9 +62,9 @@ static Vector3 ReadVector3(SJReader reader, SJReader.Value root)
 }
 
 const string data = @"{ ""x"": 42.0, ""y"": -42.0, ""z"": 0.0 }";
-var reader = new SJReader();
+var reader = new SJReader(data);
 
-for (SJReader.Value root = reader.Read(data); !reader.S.ended; root = reader.Read(data))
+for (SJReader.Value root = reader.Read(); !reader.S.ended; root = reader.Read())
 {
     // Can conditionally skip the irrelevant values here if it exists.
     Console.WriteLine($"Saved Position : {ReadVector3(reader, root)}");
@@ -76,7 +77,7 @@ Unlike the original SJ, there is also a string escaping implementation if desire
 ```cs
 const string source = "Hello world! Back slash: \\, Quote: \"";
 string escape = SJEscape.Escape(source);
-string result = SJEscape.Unescape(escape);
+string result = SJEscape.Unescape(escape); // Equalivent to "source"
 Console.WriteLine($"Escaped: <{escape}>, Unescaped: <{result}>");
 ```
 
@@ -113,8 +114,8 @@ using (writer.Object())
 // Now deserialize it
 position = Vector3.Zero;
 
-string data = writer.ReadWritten();
-var reader = new SJReader(new SJStringReader(data));
+SJBuffer buffer = writer.Data;
+var reader = new SJReader(buffer);
 position = ReadVector3(reader, reader.Read());
 
 // Use ReadData to read the resulting string.
@@ -138,7 +139,7 @@ var reader = new SJReader().SetData(@"[1, 2, 3]"); // ✅
 ```
 3. All data is written to `SJSpanWriter` (`Span<char>`) or `SJBuffer`. You must initialize your data like this:
 ```cs
-// It is recommended to reuse the buffer.
+// It is recommended to reuse the buffer instead of disposing it..
 // By default, SJWriter won't reserve a buffer. You can use ArrayPool buffer like this:
 using var writer = new SJWriter().SetData(SJBuffer.Pooled());
 ```

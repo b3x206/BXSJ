@@ -47,7 +47,7 @@ public sealed class WriterUnitTests
             // Validate
             Assert.HasCount(writer.S.count, data, $"Resulting writer counts must match. Non matching writer data: {data}");
             validator ??= new SJReader();
-            ReaderTester.ReadWithTokensJSC(validator.SetData(new string(data)), jsc: true);
+            ReaderTester.ReadJSCWithTokens(validator.SetData(new string(data)), jsc: true);
 
             // And show
             Console.WriteLine(data);
@@ -588,10 +588,11 @@ public sealed class WriterUnitTests
         // resetted it's state correctly, well as correct as it can be.)
         using var writer = CreateWriter();
         writer.ThrowOnError = false;
-        const string Key1 = "Hello", Key2 = "this should be all";
-        const string Val2Fmt = "X";
-        var Val2Prefix = SJWriter.FormatToPrefix(Val2Fmt);
-        const long Val2 = 0x616C7269676874;
+        const string Key1 = "Hello", Key3 = "this should be all";
+        const string Val3Fmt = "X";
+        var Val3Prefix = SJWriter.FormatToPrefix(Val3Fmt);
+        const long Val3 = 0x616C7269676874;
+        const string Key2 = "A", Val2 = "B";
 
         // Start writing
         using (writer.Object())
@@ -605,15 +606,33 @@ public sealed class WriterUnitTests
                 writer.WriteKey("");    // This may help flush any underlying buffers, so write empty
             }
             Assert.AreEqual(0, writer.PopState(), "Must pop state at index 0");
-            Assert.That.IsNullOrEmpty(writer.Error, "Error must be null");
 
-            Assert.IsTrue((bool)writer.WriteKey(Key2).WriteLong(Val2, Val2Fmt), "Write must be successful.");
+            // Mistakes can repeat and happen. It's what you learn from it.
+            // If you learn nothing from it, like me, you are destined to fail.
+            // Perhaps being more sociable would have helped immensely
+            using (writer.UseState())
+            {
+                writer.WriteKey(write);
+                writer.WriteKey("");
+            }
+
+            // This string data shouldn't be popped.
+            using (writer.UseState(true))
+            {
+                writer.WriteKey("A").WriteString("B");
+            }
+
+            // Peeking backwards, there should be 2 values now:
+            Assert.AreEqual(2, writer.S.stack.PeekValue().count);
+
+            Assert.That.IsNullOrEmpty(writer.Error, "Error must be null");
+            Assert.IsTrue((bool)writer.WriteKey(Key3).WriteLong(Val3, Val3Fmt), "Write must be successful.");
         }
         Assert.That.IsNullOrEmpty(writer.Error, "Error must be null");
         {
             // Ensure rollback of data works properly for the writer and that it correctly truncates.
             string data = new(writer.ReadData());
-            string expected = $@"{{""{Key1}"":""{SJEscape.Escape(write, writer.asciiOnly)}"",""{Key2}"":{Val2Prefix}{Val2.ToString(Val2Fmt)}}}";
+            string expected = $@"{{""{Key1}"":""{SJEscape.Escape(write, writer.asciiOnly)}"",""{Key2}"":""{Val2}"",""{Key3}"":{Val3Prefix}{Val3.ToString(Val3Fmt)}}}";
             Assert.AreEqual(expected, data);
         }
     }

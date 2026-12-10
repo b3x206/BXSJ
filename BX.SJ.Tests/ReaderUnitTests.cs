@@ -85,19 +85,46 @@ public sealed class ReaderUnitTests
     [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
     public void RootLiterals(string data, string _) =>
         // Since the empty builder for the sample code is simple but matching, it must equal.
-        Assert.AreEqual(data, ReadWithTokensJSC(FromString(data)).ToString());
+        Assert.AreEqual(data, ReadWithTokens(FromString(data)).ToString());
+    [TestMethod]
+    [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
+    public void RootLiteralsAsSpan(string data, string expected)
+    {
+        var r = new SJReader();
+        Assert.That.AreEqual(expected, r.Read(data).TrySlice("")); // Object and Array roots cannot be sliced
+    }
+
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(JsonTruncatedRootDatas), typeof(TestData))]
-    public void TruncatedRootLiterals(string data) =>
-        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(data)));
+    public void TruncatedRootLiterals(string data)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(data);
+            ReadWithTokens(r, throwError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+    }
     [TestMethod]
     [DataRow(null)]
     [DataRow("")]
     [DataRow("    ")]
     [DataRow("    \t\r\n\v")]
-    [Timeout(TestTimeouts.Short)] // !! : Only ASCII whitespace is detected, rest is considered invalid token.
-    public void EmptyOrWhitespace(string data) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(data), throwError: true));
+    [Timeout(TestTimeouts.Short)]
+    public void EmptyOrWhitespace(string data)
+    {
+        // No except
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(data);
+            ReadWithTokens(r, throwError: false);
+            return r;
+        });
+        // Except
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data), throwError: true));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -107,8 +134,16 @@ public sealed class ReaderUnitTests
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(BxsjTruncatedRootDatas), typeof(TestData))]
-    public void TruncatedBXSJRootLiterals(string data) =>
-        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(data)));
+    public void TruncatedBXSJRootLiterals(string data)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(data);
+            ReadWithTokens(r, throwError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -121,10 +156,10 @@ public sealed class ReaderUnitTests
         string CommentLeft = $"{ContentLeft}" + Environment.NewLine;
         string CommentRight = $"{ContentRight1}" + Environment.NewLine + $"{ContentRight2}";
 
-        Assert.AreEqual(data, ReadWithTokensJSC(FromString(data), jsc: true).ToString());
+        Assert.AreEqual(data, ReadJSCWithTokens(FromString(data), jsc: true).ToString());
         // One with valid formatting and one that the reader outputs.
         string readerData = $"{CommentLeft}{data}{CommentRight}";
-        Assert.AreEqual(readerData, ReadWithTokensJSC(FromString(readerData), jsc: true).ToString());
+        Assert.AreEqual(readerData, ReadJSCWithTokens(FromString(readerData), jsc: true).ToString());
     }
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -145,11 +180,20 @@ public sealed class ReaderUnitTests
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(JsonDatas), typeof(TestData))]
-    public void JsonDatas(string d) => ReadWithTokensJSC(FromString(d));
+    public void JsonDatas(string d) => ReadWithTokens(FromString(d));
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(InvalidJsonDatas), typeof(TestData))]
-    public void InvalidJsonDatas(string d) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(d)));
+    public void InvalidJsonDatas(string d)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(d);
+            ReadWithTokens(r, throwError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(d)));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -158,7 +202,16 @@ public sealed class ReaderUnitTests
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(InvalidBxsjDatas), typeof(TestData))]
-    public void InvalidBXSJDatas(string d) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(d)));
+    public void InvalidBXSJDatas(string d)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(d);
+            ReadBXSJWithTokens(r, throwError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadBXSJWithTokens(FromString(d)));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Mid)]
@@ -182,6 +235,7 @@ public sealed class ReaderUnitTests
     public void EmojiSpamLiteral(Encoding enc)
     {
         // Buffered readers / writers (such as stream based ones) can struggle with this with invalidly truncated read from the resources with other encodings.
+        // As of 4.x, this test is irrelevant. But it will stay :shrug:
         SJReader reader = FromStringWithEncoding($"\"{DataEmojiSpam}\"", enc);
         var root = reader.Read();
         Assert.AreEqual(SJType.String, root.i.type);
@@ -193,20 +247,35 @@ public sealed class ReaderUnitTests
     [DataRow("[]", SJConstants.MaxDepth - 1)]
     [DataRow("{}", SJConstants.MaxDepth - 1)]
     [Timeout(TestTimeouts.Short)]
-    public void ValidDepth(string tks, int depth) => ReadWithTokensJSC(FromString(CreateMaxRecursiveString(tks, depth)));
+    public void ValidDepth(string tks, int depth) => ReadWithTokens(FromString(CreateMaxRecursiveString(tks, depth)));
     [TestMethod]
     [DataRow("[]", SJConstants.MaxDepth)]
     [DataRow("{}", SJConstants.MaxDepth)]
     [Timeout(TestTimeouts.Short)]
-    public void InvalidDepth(string tks, int depth) => Assert.Throws<SJReader.ReaderException>(() =>
-        ReadWithTokensJSC(FromString(CreateMaxRecursiveString(tks, depth)))
-    );
+    public void InvalidDepth(string tks, int depth)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(CreateMaxRecursiveString(tks, depth));
+            ReadWithTokens(r, throwError: false);  // Must unwind the stack correctly.
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(CreateMaxRecursiveString(tks, depth))));
+    }
     [TestMethod]
-    [Timeout(TestTimeouts.Short)]
     [DataRow(@"[""hello"" 1 2 3 4 5]")]
     [DataRow(@"{""hello"": 124 ""world!"": ""world: yo"" ""look"": ""no comma! waow bradar please JSON code make no mistakes""}")]
     [DataRow(@"{""hello"" 124, ""gurt"" ""yo"", ""yogurt"" ""yes""}")]
-    public void CommaColonState(string data) => Assert.Throws<SJReader.ReaderException>(() => ReadWithTokensJSC(FromString(data)));
+    public void CommaColonState(string data)
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = FromString(data);
+            ReadWithTokens(r, throwError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(FromString(data)));
+    }
 
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -219,7 +288,7 @@ public sealed class ReaderUnitTests
 ""binary"": 0b11010011101,
 ""notVeryValidButAccepted"": 01oo3o5x070e0e00
 }}")]
-    public void AcceptedNumbers(string s) => ReadWithTokensJSC(FromString(s));
+    public void AcceptedNumbers(string s) => ReadWithTokens(FromString(s));
 
     // Invalid Json with settings
     [TestMethod]
@@ -229,7 +298,7 @@ public sealed class ReaderUnitTests
     {
         var r = new SJReader().SetData(s);
         r.allowTrailingComma = true;
-        ReadWithTokensJSC(r);
+        ReadWithTokens(r);
     }
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
@@ -238,7 +307,7 @@ public sealed class ReaderUnitTests
     {
         SJReader r = new SJReader().SetData(s);
         r.allowOtherKeyTypes = true;
-        ReadWithTokensJSC(r);
+        ReadWithTokens(r);
     }
 
     [TestMethod]
@@ -249,7 +318,7 @@ public sealed class ReaderUnitTests
         SJReader r = new SJReader().SetData(s);
         r.allowTrailingComma = true;
         r.allowOtherKeyTypes = true;
-        ReadWithTokensJSC(r);
+        ReadWithTokens(r);
     }
 
     // BXSJ
@@ -260,22 +329,33 @@ public sealed class ReaderUnitTests
     [DataRow(@"{ ""key"" : ""value"" /* trailing */ , ""key2"": ""value2"" }")]
     [DataRow(@"[ 1, 2, 3 /* trailing array */, 4, 5]")]
     [DataRow(@"[ 1, 2, 3 /* trailing array */]")]
-    public void TrickyComments(string data) => ReadWithTokensJSC(FromString(data), jsc: true);
+    public void TrickyComments(string data) => ReadJSCWithTokens(FromString(data), jsc: true);
 
     // Validation
+    [TestMethod]
+    public void InvalidPickBuffer()
+    {
+        var bufferless = new SJReader() { ThrowOnError = false };
+        bufferless.Read();
+        Assert.That.HasError(bufferless);
+        bufferless.Reset();
+
+        bufferless.ThrowOnError = true;
+        Assert.Throws<SJReader.ReaderException>(() => bufferless.Read());
+    }
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     public void ResetRetainsData()
     {
         // Validate whether if JsonData1 is loaded correctly.
         SJReader reader = new SJReader().SetData(JsonData1);
-        ReadWithTokensJSC(reader);
+        ReadWithTokens(reader);
         // Position is off by one if all chars are exhausted, which is generally the case.
         Assert.AreEqual(JsonData1.Length, reader.S.current);
 
         // Read again with test
         reader.Reset();
-        ReadWithTokensJSC(reader);
+        ReadWithTokens(reader);
         Assert.AreEqual(JsonData1.Length, reader.S.current);
     }
     [TestMethod]
@@ -477,8 +557,8 @@ Fields + Properties available : {fieldsAndProperties}");
         }
 
         SJReader reader = new SJReader().SetData(JsonDataInvalid);
-        ReadWithTokensJSC(reader, throwError: false);
-        reader.S.expect = SJReader.Expect.Key;
+        ReadWithTokens(reader, throwError: false);
+        reader.S.expect = SJReader.Expect.Key;      // The invalid state may not set this.
 
         reader.Reset();
         ValidateResetState(reader);
@@ -528,6 +608,44 @@ Fields + Properties available : {fieldsAndProperties}");
         {
             if (i == 0) Assert.That.AreEqual(expectedKey, ok.Slice());
             Console.WriteLine($"<{ok.TrySlice()}> = <{ov.TrySlice()}>");
+        }
+    }
+    [TestMethod]
+    [Timeout(TestTimeouts.Short)]
+    public void ScopedStateStacking()
+    {
+        const string TestData = @"[1, 2, 3, 4]";
+        const string ErroredTestData = @"[1, 2, 3, asd, 4]";
+        (string s, bool hasError)[] testList = [
+            (TestData, false), (ErroredTestData, true)
+        ];
+
+        // Should reset to start
+        var r = new SJReader();
+        // Pop regardless
+        foreach (var (s, hasErr) in testList)
+        {
+            r.SetData(s);
+            using (r.UseState())
+            {
+                while (!r.S.ended) r.Read();
+                Assert.AreEqual(hasErr, r.HasError);
+            }
+            // Resetted
+            Assert.That.NotHasError(r);
+            Assert.IsFalse(r.S.ended);
+        }
+        foreach (var (s, hasErr) in testList)
+        {
+            r.SetData(s);
+            using (r.UseState(true))
+            {
+                while (!r.S.ended) r.Read();
+                Assert.AreEqual(hasErr, r.HasError);
+            }
+
+            Assert.That.NotHasError(r);          // Error one gets reset
+            Assert.AreEqual(!hasErr, r.S.ended); // Non-error one ends
         }
     }
     [TestMethod]
@@ -753,11 +871,11 @@ Fields + Properties available : {fieldsAndProperties}");
     }
 
     // Discarding
-    static void TestDiscard(SJReader reader, string discardKey = JsonDataDiscardKey)
+    static void TestDiscard(SJReader reader, string discardKey = JsonDataDiscardKey, bool throwOnError = true)
     {
         // Manual reading
         ArgumentNullException.ThrowIfNull(reader);
-        reader.ThrowOnError = true;
+        reader.ThrowOnError = throwOnError;
 
         var root = reader.Read();
         while (reader.IterateObject(root, out SJReader.Value k, out SJReader.Value v))
@@ -796,25 +914,42 @@ Fields + Properties available : {fieldsAndProperties}");
     public void Discard() => TestDiscard(new SJReader().SetData(JsonDataDiscard));
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
-    public void DiscardInvalid() => Assert.Throws<SJReader.ReaderException>(() => TestDiscard(new SJReader().SetData(JsonDataDiscardInvalid)));
+    public void DiscardInvalid()
+    {
+        Assert.That.HasError(() =>
+        {
+            var r = new SJReader(JsonDataDiscardInvalid);
+            TestDiscard(r, throwOnError: false);
+            return r;
+        });
+        Assert.Throws<SJReader.ReaderException>(() => TestDiscard(new SJReader(JsonDataDiscardInvalid)));
+    }
 
     // File tests
     public static readonly Encoding JsonFileEncoding = Encoding.UTF8;
     [TestMethod]
     [Timeout(TestTimeouts.Mid)]
     [DataRow(JsonFileValidName)]
-    public void FromFile(string name) => ReadWithTokensJSC(FromStream(LoadAsmFile(name), JsonFileEncoding));
+    public void FromFile(string name) => ReadWithTokens(FromStream(LoadAsmFile(name), JsonFileEncoding));
     [TestMethod]
     [Timeout(TestTimeouts.Long)]
     [DataRow(JsonFileLargeName)]
     [DataRow(JsonFileLargeMinName)]
-    public void FromVeryLargeFile(string name) => ReadWithTokensJSC(FromStream(LoadAsmFile(name), JsonFileEncoding));
+    public void FromVeryLargeFile(string name) => ReadWithTokens(FromStream(LoadAsmFile(name), JsonFileEncoding));
     [TestMethod]
     [Timeout(TestTimeouts.Mid)]
     [DataRow(JsonFileInvalidBinary)]
     [DataRow(JsonFileInvalidNoColon)]
     [DataRow(JsonFileInvalidUnterminated)]
-    public void FromInvalidFile(string name) => Assert.Throws<SJReader.ReaderException>(() =>
-        ReadWithTokensJSC(FromStream(LoadAsmFile(name), JsonFileEncoding))
-    );
+    public void FromInvalidFile(string name)
+    {
+        // Most time loading in this case here is the stream.
+        // So load once and reset (this assumes Reset() works)
+        var r = FromStream(LoadAsmFile(name), JsonFileEncoding);
+        ReadWithTokens(r, throwError: false);
+        Assert.That.HasError(r);
+        r.Reset();
+
+        Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(r, true));
+    }
 }

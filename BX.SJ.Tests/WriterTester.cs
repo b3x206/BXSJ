@@ -90,8 +90,8 @@ public static class WriterTester
             throw new ArgumentException("Can't write test values to top level object.", nameof(writer));
         }
 
-        int startingIndex = writer.S.stack.PeekValue().index;
-        void CheckWriterIndex() => Assert.AreEqual(++startingIndex, writer.S.stack.PeekValue().index, "Expected write to increase top level element counter index");
+        int startCount = writer.S.stack.PeekValue().count;
+        void CheckWriterIndex() => Assert.AreEqual(++startCount, writer.S.stack.PeekValue().count, "Expected write to increase top level element counter index");
 
         bool success = string.IsNullOrEmpty(writer.Error);
         switch (writer.S.stack.PeekValue().type)
@@ -219,9 +219,9 @@ public static class WriterTester
         writer.allowComments = true;
         bool success = string.IsNullOrEmpty(writer.Error);
 
-        int startingIndex = writer.S.stack.PeekValue().index;
+        int startingIndex = writer.S.stack.PeekValue().count;
         void CheckWriterIndex() => Assert.AreEqual(
-            ++startingIndex, writer.S.stack.PeekValue().index, "Expected write to increase top level element counter index"
+            ++startingIndex, writer.S.stack.PeekValue().count, "Expected write to increase top level element counter index"
         );
         int commentCount = 0;
         void WriteCommentLine(bool expectValue = false) => success = success && (bool)writer.WriteCommentLine(

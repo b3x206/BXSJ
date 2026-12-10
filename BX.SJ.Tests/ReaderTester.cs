@@ -595,17 +595,36 @@ public static class ReaderTester
             ReadInnerTokens(sb, reader, root, throwError);
         }
     }
-    public static StringBuilder ReadWithTokensJSC(SJReader r, bool jsc = false, bool throwError = true)
+    public static StringBuilder ReadWithTokens(SJReader r, bool throwError = true)
     {
         ArgumentNullException.ThrowIfNull(r, nameof(r));
-        r.allowComments = jsc;
 
         var sb = new StringBuilder(DefaultSbCapacity);
         ReadWithTokens(r, sb, throwError);
         return sb;
     }
+    public static StringBuilder ReadBXSJWithTokens(SJReader r,
+        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true,
+        bool throwError = true
+    )
+    {
+        ArgumentNullException.ThrowIfNull(r, nameof(r));
+        r.allowComments = comments;
+        r.allowOtherKeyTypes = otherKeys;
+        r.allowTrailingComma = trailingComma;
+        r.allowTypes = types;
 
-    public static void Read(SJReader reader, StringBuilder sb, bool throwError = true, bool indents = false, bool typePrefix = false)
+        return ReadWithTokens(r, throwError: throwError);
+    }
+    public static StringBuilder ReadJSCWithTokens(SJReader r, bool jsc = true, bool throwError = true)
+    {
+        ArgumentNullException.ThrowIfNull(r, nameof(r));
+        r.allowComments = jsc;
+
+        return ReadWithTokens(r, throwError: throwError);
+    }
+
+    public static void Read(SJReader reader, StringBuilder sb, bool indents = false, bool typePrefix = false, bool throwError = true)
     {
         ArgumentNullException.ThrowIfNull(reader);
 
@@ -616,7 +635,7 @@ public static class ReaderTester
             ReadInnerBasic(sb, reader, root, throwError, typePrefix, indents ? 0 : -1);
         }
     }
-    public static StringBuilder Read(SJReader reader, bool throwError = true, bool indents = false, bool typePrefix = false)
+    public static StringBuilder Read(SJReader reader, bool indents = false, bool typePrefix = false, bool throwError = true)
     {
         ArgumentNullException.ThrowIfNull(reader);
 
@@ -624,26 +643,10 @@ public static class ReaderTester
         Read(reader, sb, throwError, indents, typePrefix);
         return sb;
     }
-
-    //public static StringBuilder Read(SJReader r, bool jsc = false, bool indents = false, bool typePrefix = false)
-    //{
-    //    ArgumentNullException.ThrowIfNull(r, nameof(r));
-    //    r.allowComments = jsc;
-    //    return Read(r, indents: indents, typePrefix: typePrefix);
-    //}
-    public static StringBuilder ReadBXSJWithTokens(SJReader r,
-        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true)
-    {
-        ArgumentNullException.ThrowIfNull(r, nameof(r));
-        r.allowOtherKeyTypes = otherKeys;
-        r.allowTrailingComma = trailingComma;
-        r.allowTypes = types;
-
-        return ReadWithTokensJSC(r, comments, throwError: true);
-    }
     public static StringBuilder ReadBXSJ(
         SJReader r, bool indents = false, bool typePrefix = false,
-        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true)
+        bool comments = true, bool otherKeys = true, bool trailingComma = false, bool types = true,
+        bool throwError = true)
     {
         ArgumentNullException.ThrowIfNull(r, nameof(r));
         r.allowComments = comments;
@@ -651,6 +654,6 @@ public static class ReaderTester
         r.allowTrailingComma = trailingComma;
         r.allowTypes = types;
 
-        return Read(r, indents: indents, typePrefix: typePrefix);
+        return Read(r, throwError: throwError, indents: indents, typePrefix: typePrefix);
     }
 }

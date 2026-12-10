@@ -186,8 +186,11 @@ namespace BX.SJ
             return sb.ToString();
         }
         /// <inheritdoc cref="Escape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
-        public static string Escape(string content, bool asciiOnly = false) =>
-            Escape(content.AsSpan(), asciiOnly);
+        public static string Escape(string content, bool asciiOnly = false)
+        {
+            if (string.IsNullOrEmpty(content)) return string.Empty;
+            return Escape(content.AsSpan(), asciiOnly);
+        }
 
         /// <summary>
         /// Unescapes <paramref name="content"/> with escapes.
@@ -328,11 +331,7 @@ namespace BX.SJ
         /// <returns><see cref="string.Empty"/> if <paramref name="content"/> is null or empty, otherwise the escaped string.</returns>
         public static string Unescape(string content, bool allowInvalidEscapes = true)
         {
-            if (string.IsNullOrEmpty(content))
-            {
-                return string.Empty;
-            }
-
+            if (string.IsNullOrEmpty(content)) return string.Empty;
             return Unescape(content.AsSpan(), allowInvalidEscapes);
         }
     }

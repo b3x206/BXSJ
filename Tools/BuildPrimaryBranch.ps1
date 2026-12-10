@@ -1,6 +1,6 @@
 <#
     .SYNOPSIS
-    Moves and packs the primary BX.SJ solution into another place.
+    Moves and packs the primary BX.SJ solution into another worktree with preferably the master/main branch.
 
     .DESCRIPTION
     This is assumed to be ran from the development branch worktree, from the root directory.
@@ -24,7 +24,7 @@
 
     .PARAMETER DryRun
     Do not do anything but output the results, outside of validating that the worktree exists.
-    (A choice is given for that - a valid $TargetDir must exist for dry run)
+    (A choice is given for that - a valid $TargetDir must exist for dry run so git actions may be applied)
 
     .EXAMPLE
     # Run it from the root of the project:
@@ -34,7 +34,18 @@ Param (
     $MoveDirs = (
         # File | Directory | (Directory, PostProcessor, CopyWithPath, Exclude)
         'README.md',
-        ('BX.SJ'), # TODO : Code to replace csproj data to exclude examples from compilation.
+        ('BX.SJ', {
+            Param($dir)
+            $file = 'BX.SJ.csproj'
+            if (-not (Test-Item $file)) {
+                Write-Error "Did not find $file while copying $((Get-Location).Path)"
+                return
+            }
+            $c = (Get-Content $file)
+            $c = $c -replace '<!--\s*NOB_EXAMPLES([\s\S]+?)-->','$1'
+            # $c = $c -replace '<!--\s*BUILD_EXAMPLES[\s\S]+?END_BUILD_EXAMPLES\s*-->',''
+            $c | Set-Content $file
+        }),
         # ('BX.SJ.Tests/Examples', {
         #     Param($dir)
         #     Get-ChildItem "*.cs" | Foreach-Object {
