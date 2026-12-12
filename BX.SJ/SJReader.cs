@@ -340,12 +340,6 @@ namespace BX.SJ
             set => _stateStack.maxSize = value;
         }
         /// <summary>
-        /// Maximum string literal, type and number length. Applies to all string literals and type literals.
-        /// <br>Set to 0 &lt;= to set as infinite.</br>
-        /// <br>In some cases, whitespace isn't counted.</br>
-        /// </summary>
-        public int maxDataLength = 0;
-        /// <summary>
         /// Maximum comment length. (Comments <i>are</i> captured, after all)
         /// <br>Set to 0 &lt;= to set as infinite.</br>
         /// </summary>
@@ -360,6 +354,12 @@ namespace BX.SJ
         /// to the next read (after stopping in a whitespace token) may cause double or triple whitespace read of this limit.
         /// </remarks>
         public int maxConsecutiveWhitespaces = 0;
+        /// <summary>
+        /// Maximum string literal, type and number length. Applies to all string literals and type literals.
+        /// <br>Set to 0 &lt;= to set as infinite.</br>
+        /// <br>In some cases, whitespace isn't counted.</br>
+        /// </summary>
+        public int maxDataLength = 0;
         /// <summary>
         /// Maximum entry count within an object or array.
         /// <br>Set to 0 &lt;= to set as infinite.</br>
@@ -955,6 +955,8 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public Value Read(ReadOnlySpan<char> data)
         {
+            // Cannot keep the last read Span<char> (could keep info, but that would be either unsafe or just Length), so if the data
+            // changes while reading there isn't much of a way to prevent footguns. Only the changes on heap data can be noticed.
             var result = new Value(data, dataIsBuffer ? _buffer : null);
             S.ended = HasError;
         _Top:
@@ -1128,7 +1130,6 @@ namespace BX.SJ
                 result.i.end = S.current++;
 
                 // Must update state according to top state as that was implicit.
-
                 var top = S.stack.PeekValue();
                 if (top.count > 0) S.expect = Expect.Comma;
                 switch (top.type)
@@ -1187,7 +1188,6 @@ namespace BX.SJ
             // Parse : Number (technically, hex and binary is supported if prefixed with 0x)
             else if (char.IsDigit(ch) || ch == '-')
             {
-                // Finite automata? What "for"! heh
                 result.i.type = SJType.Number;
                 result.i.end = GetNumberRange(data, out result.i.variant);
 
@@ -1423,7 +1423,6 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public bool PeekEntryCount(ReadOnlySpan<char> data, Value v, out int values, out int other, int expectCount = -1, bool popStateEvenIfError = false)
         {
-
             switch (v.i.type)
             {
                 case SJType.Array:

@@ -56,8 +56,6 @@ namespace BX.SJ
                 {
                     switch (type)
                     {
-                        // Which is very, very slow. And lame.
-                        // It's best to use SJBuffer instead.
                         case Type.Memory:
                             if (memory.Length <= 0) return 0;
                             else return 1;
@@ -157,39 +155,35 @@ namespace BX.SJ
                 arrData = Array.Empty<char>();
                 Mutable = false;
             }
+            else if (!copy)
+            {
+                type = Type.CharArray;
+                arrData = data;
+                Mutable = true;
+            }
             else
             {
-                if (!copy)
-                {
-                    type = Type.CharArray;
-                    arrData = data;
-                    Mutable = true;
-                }
-                else
-                {
-                    type = Type.CopiedCharArray;
-                    arrData = new char[data.Length];
-                    MemoryExtensions.CopyTo(data, (Span<char>)arrData);
-                    Mutable = false; // Assumed to be not mutable if this buffer owns the only copy
-                                     // (can be violated through Reflection)
-                }
+                type = Type.CopiedCharArray;
+                arrData = new char[data.Length];
+                MemoryExtensions.CopyTo(data, (Span<char>)arrData);
+                Mutable = false; // Assumed to be not mutable if this buffer owns the only copy
+                                 // (can be violated through Reflection)
             }
         }
         public SJReadOnlyBuffer(ReadOnlyMemory<char> memory, bool copy = false)
         {
             this = default;
-            if (copy)
+            if (memory.Length <= 0)
             {
+                arrData = Array.Empty<char>();
                 type = Type.CopiedMemory;
-                if (memory.Length <= 0)
-                {
-                    arrData = Array.Empty<char>();
-                }
-                else
-                {
-                    arrData = new char[memory.Length];
-                    memory.CopyTo(arrData);
-                }
+                Mutable = false;
+            }
+            else if (copy)
+            {
+                arrData = new char[memory.Length];
+                memory.CopyTo(arrData);
+                type = Type.CopiedMemory;
                 Mutable = false;
             }
             else
@@ -203,8 +197,8 @@ namespace BX.SJ
         {
             this = default;
             type = Type.String;
-            Mutable = false;
             this.data = data;
+            Mutable = false;
         }
 
         public static implicit operator SJReadOnlyBuffer(string s) => new SJReadOnlyBuffer(s);

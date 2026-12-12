@@ -124,7 +124,7 @@ public static class AssertEx
         const string Digits = "0123456789ABCDEF";
         for (int i = 0, j = 12; i < 4; i++, j -= 4)
         {
-            chars[i + index] = Digits[((c >> j) & 0xF)];
+            chars[i + index] = Digits[(c >> j) & 0xF];
         }
     }
     private static void To4DigitHex(char c, ref Span<char> chars) => To4DigitHex(c, 0, ref chars);
@@ -229,6 +229,8 @@ public static class AssertEx
             _ => $"{n}th"
         };
     }
+    private static string GetAllQueryMessage((int i, string? from, string? expected) t) =>
+        GetAllQueryMessage(t.i, t.from, t.expected);
     private static string GetAllQueryMessage(int i, string? from, string? expected) =>
         $"{GetOrdinalNumber(i + 1)} element <{from}> did not match expected <{expected}> in collection.";
     public static void AreAll<T>(this Assert _, T value, IEnumerable<T> values,  string? message = null, IEqualityComparer<T>? comparer = null)
@@ -241,7 +243,7 @@ public static class AssertEx
             {
                 string? from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
                 string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
-                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t.Item1, t.Item2, t.Item3)));
+                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t)));
                 return;
             }
             i++;
@@ -257,7 +259,7 @@ public static class AssertEx
             {
                 string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
                 string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
-                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t.Item1, t.Item2, t.Item3)));
+                Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t)));
                 return;
             }
             i++;

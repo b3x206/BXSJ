@@ -99,6 +99,7 @@ public sealed class ValueStackUnitTests
         const int Value = 1;
         var ints = SJValueStack<int>.CreateWithCapacity(1);
 
+        IsStubHandle(SJValueStack<int>.Handle.At(ref ints, -1));
         IsStubHandle(SJValueStack<int>.Handle.At(ref ints, 0));
         IsStubHandle(SJValueStack<int>.Handle.Stub());
         IsValidHandle(ints.Push(Value));
@@ -265,23 +266,7 @@ public sealed class ValueStackUnitTests
         ints.Push();
 
         Assert.IsFalse(h1.IsValid);
-        h1 = h1.Renew(ref ints, true); // Resizes should increment all versions, so this next handle shouldn't be valid..
-        Assert.IsTrue(h1.IsValid);
-    }
-
-    [TestMethod]
-    [Timeout(TestTimeouts.Short)]
-    public void HandleRenewWithoutVersion()
-    {
-        SJValueStack<int> ints = SJValueStack<int>.CreateWithCapacity(1);
-
-        var h1 = ints.Push();
-        ints.Push();
-
-        // Version may be modified. This is only safe if you are saving the
-        // state of stack or something within another implicit stack.
-        Assert.IsFalse(h1.IsValid);
-        h1 = h1.Renew(ref ints, false);
+        h1 = h1.Renew(ref ints);
         Assert.IsTrue(h1.IsValid);
     }
 
@@ -539,5 +524,21 @@ public sealed class ValueStackUnitTests
         SJValueStack<int> s4 = default;
 
         Assert.AreAllDistinct([s1.GetHashCode(), s2.GetHashCode(), s3.GetHashCode(), s4.GetHashCode()]);
+    }
+
+    [TestMethod]
+    public void StackICollection()
+    {
+        // Untested legacy fields, just for coverage to ensure that they don't throw.
+        ICollection[] stacks = [
+            new SJValueStack<int>(),
+            SJValueStack<int>.Create(),
+        ];
+
+        foreach (var s in stacks)
+        {
+            _ = s.IsSynchronized;
+            _ = s.SyncRoot;
+        }
     }
 }

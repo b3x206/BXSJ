@@ -222,7 +222,7 @@ public static class TestData
     public static IEnumerable<string[]> StringDatas => [
         [DataEmojiSpam], [DataEmojis], [FireSpamKey], [JsonData1], [DepthMaxxKey],
         [ObjectTwisterKey], [SciNumsKey], [JsonDataEmptyArray], [JsonDataBoolFalse],
-        [JsonDataBoolTrue], [JsonDataNumber], [JsonDataNull], [DataEmpty]
+        [JsonDataBoolTrue], [JsonDataNumber], [JsonDataNull], [DataEmpty], ["Hello. Your data will be shortly processed, \u0004 = Ö. Thank you for your patience. ✅"]
     ];
     public static string? StringDatasDisplayName(MethodInfo _, object[] arg)
     {

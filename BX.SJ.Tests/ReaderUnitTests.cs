@@ -3,6 +3,7 @@ using static BX.SJ.Tests.ReaderTester;
 using System.Text;
 using System.Reflection;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace BX.SJ.Tests;
 
@@ -27,6 +28,7 @@ public sealed class ReaderUnitTests
         var ms = new MemoryStream(enc.GetBytes(data));
         return FromStream(ms, enc);
     }
+
     private static string CreateMaxRecursiveString(string tks, int maxDepth)
     {
         if (string.IsNullOrEmpty(tks))
@@ -55,6 +57,76 @@ public sealed class ReaderUnitTests
                 string.Join("", Enumerable.Repeat(tks[1], maxDepth + 1))
             );
         }
+    }
+    [ThreadStatic]
+    private static Random? r;
+    private static string CreateWithNEntries(SJType type, int count, int entryLength = 4)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(entryLength);
+
+        r ??= new Random();
+        // Using SJWriter here would assume that SJWriter works.
+        // Just create with a StringBuilder.
+        const int GapSize = 1;
+        List<char> chars = new(2 + (count * (GapSize + (type switch
+        {
+            SJType.Object => entryLength * 2 + 6, // "el":"el",
+            SJType.Array => entryLength + 3,      // "el",
+            _ => int.MinValue
+        }))));
+        switch (type)
+        {
+            default: throw new ArgumentException($"Invalid type {type}, must be Object or Array", nameof(type));
+            case SJType.Object:
+                {
+                    Span<char> entries = entryLength <= 64 ? stackalloc char[entryLength * 2] : new char[entryLength * 2];
+                    chars.Add('{');
+                    for (int i = 0; i < count; i++)
+                    {
+                        r.GetItems(AZaz09, entries);
+
+                        chars.Add('"');
+                        chars.AddRange(entries[..entryLength]);
+                        chars.Add('"');
+                        chars.Add(':');
+                        chars.Add('"');
+                        chars.AddRange(entries[entryLength..]);
+                        chars.Add('"');
+                        if (i < (count - 1))
+                        {
+                            chars.Add(',');
+                            for (int j = 0; j < GapSize; j++) chars.Add(' ');
+                        }
+                    }
+                    chars.Add('}');
+                    break;
+                }
+            case SJType.Array:
+                {
+                    Span<char> entries = entryLength <= 128 ? stackalloc char[entryLength] : new char[entryLength];
+                    chars.Add('[');
+                    for (int i = 0; i < count; i++)
+                    {
+                        r.GetItems(AZaz09, entries);
+
+                        chars.Add('"');
+                        chars.AddRange(entries);
+                        chars.Add('"');
+                        if (i < (count - 1))
+                        {
+                            chars.Add(',');
+                            for (int j = 0; j < GapSize; j++) chars.Add(' ');
+                        }
+                    }
+                    chars.Add(']');
+                    break;
+
+                }
+        }
+
+        // Won't be modified / have any other reference, so it's safe (+ new string ALWAYS copies)
+        return new string(CollectionsMarshal.AsSpan(chars));
     }
 
     // - Processors
@@ -333,7 +405,7 @@ public sealed class ReaderUnitTests
 
     // Validation
     [TestMethod]
-    public void InvalidPickBuffer()
+    public void PickInvalidBuffer()
     {
         var bufferless = new SJReader() { ThrowOnError = false };
         bufferless.Read();
@@ -481,6 +553,127 @@ Fields + Properties available : {fieldsAndProperties}");
             return true;
         });
     }
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(16)]
+    [DataRow(64)]
+    public void LengthLimits(int limit)
+    {
+        // This will test all limits
+        var reader = new SJReader();
+        static void TestWith(SJReader reader, IEnumerable<string> datas)
+        {
+            foreach (string data in datas)
+            {
+                reader.ThrowOnError = false;
+                // Reader itself recurses into any structure to validate it while discarding the value.
+                while (!reader.S.ended) reader.Read(data);
+                Assert.That.HasError(reader);
+                reader.Reset();
+
+                reader.ThrowOnError = true;
+                Assert.Throws<SJReader.ReaderException>(() => { while (!reader.S.ended) reader.Read(data); });
+                reader.Reset();
+            }
+
+            reader.Reset();
+        }
+
+        try
+        {
+            // comment length only includes the inner comment data, not the comment tokens.
+            reader.allowComments = true;
+            reader.maxCommentLength = limit;
+            TestWith(reader, [
+                $"//{new string('A', limit + 1)}",
+                $"/*{new string('A', limit + 1)}*/"
+            ]);
+        }
+        finally
+        {
+            reader.allowComments = false;
+            reader.maxCommentLength = 0;
+        }
+        try
+        {
+            // includes anything whitespace
+            reader.maxConsecutiveWhitespaces = limit;
+            IEnumerable<string> datas =
+                // Prefix
+                JsonRootDatas.Select(v => $"{new string(' ', limit + 1)}{v}").Concat(
+                // Postfix
+                JsonRootDatas.Select(v => $"{v}{new string(' ', limit + 1)}")
+            );
+            TestWith(reader, datas);
+        }
+        finally
+        {
+            reader.maxConsecutiveWhitespaces = 0;
+        }
+        try
+        {
+            reader.maxEntryCount = limit;
+
+            TestWith(reader, [
+                CreateWithNEntries(SJType.Array, limit + 1),
+                CreateWithNEntries(SJType.Object, limit + 1)
+            ]);
+        }
+        finally
+        {
+            reader.maxEntryCount = 0;
+        }
+        try
+        {
+            reader.maxDataLength = limit;
+
+            TestWith(reader, [
+                CreateWithNEntries(SJType.Array, limit + 1),
+                CreateWithNEntries(SJType.Object, limit + 1)
+            ]);
+        }
+        finally
+        {
+            reader.maxDataLength = 0;
+        }
+    }
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(int.MinValue)]
+    [DataRow(int.MaxValue - 1)]
+    public void StartingFromInvalid(int from)
+    {
+        var reader = new SJReader(JsonData1) { ThrowOnError = false };
+
+        reader.S.current = from;
+        while (!reader.S.ended) reader.Read();
+        Assert.That.HasError(reader);
+        reader.Reset();
+
+        reader.ThrowOnError = true;
+        reader.S.current = from;
+        Assert.Throws<SJReader.ReaderException>(() => { while (!reader.S.ended) reader.Read(); });
+        reader.Reset();
+    }
+    [TestMethod]
+    public void ModifyBufferWhileReading()
+    {
+        using var buffer = SJBuffer.Pooled();
+        buffer.Append(JsonData1);
+
+        var reader = new SJReader(buffer) { ThrowOnError = false };
+        reader.Read();
+        buffer.Append(' ');
+
+        reader.Read();
+        Assert.That.HasError(reader);
+        reader.Reset();
+
+        reader.ThrowOnError = true;
+        reader.Read();
+        buffer.Append(' ');
+        Assert.Throws<SJReader.ReaderException>(() => reader.Read());
+    }
 
     // Reader no longer disposes
     //[TestMethod]
@@ -621,7 +814,10 @@ Fields + Properties available : {fieldsAndProperties}");
         ];
 
         // Should reset to start
-        var r = new SJReader();
+        var r = new SJReader()
+        {
+            ThrowOnError = false
+        };
         // Pop regardless
         foreach (var (s, hasErr) in testList)
         {
@@ -635,6 +831,7 @@ Fields + Properties available : {fieldsAndProperties}");
             Assert.That.NotHasError(r);
             Assert.IsFalse(r.S.ended);
         }
+        // Pop if error
         foreach (var (s, hasErr) in testList)
         {
             r.SetData(s);

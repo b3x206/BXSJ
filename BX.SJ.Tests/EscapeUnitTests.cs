@@ -15,8 +15,7 @@ public sealed class EscapeUnitTests
         const char Pad = '"';
         int contentLength = content?.Length ?? 0;
         // Content with prefix and postfix
-        var comparedContent = new StringBuilder(contentLength + 2);
-        comparedContent.Append(Pad).Append(content).Append(Pad);
+        string comparedContent = $"{Pad}{content}{Pad}";
 
         var sb = new StringBuilder(contentLength * 2);
         var sbUnescaped = new StringBuilder(contentLength);
@@ -42,7 +41,7 @@ public sealed class EscapeUnitTests
             Assert.AreEqual(sbUnescaped.Length - 2, unescapeCount, $"Expected {sbUnescaped.Length - 2}, got {unescapeCount} for :\n{sbUnescaped}");
 
             // content Escape -> content Unescape must equal itself
-            Assert.AreEqual(comparedContent.ToString(), sbUnescaped.ToString());
+            Assert.AreEqual(comparedContent, sbUnescaped.ToString());
         }
     }
 

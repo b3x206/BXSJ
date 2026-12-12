@@ -12,6 +12,9 @@ namespace BX.SJ.Collections
     /// <br>* This collection only grows until a given set limit <see cref="maxSize"/>.
     /// If the size limit does not exist, it grows infinitely.</br>
     /// </summary>
+    /// <remarks>
+    /// It is recommended to pass / use this type by <see langword="ref"/> fields / params to avoid sharing the same array with a different context.
+    /// </remarks>
     /// <example>
     /// <![CDATA[
     /// using System;
@@ -79,7 +82,6 @@ namespace BX.SJ.Collections
                         goto _Fail;
                     }
 
-
                     ref (T value, int version) t = ref _ownerStack[index];
 
                     if (version != t.version)
@@ -120,22 +122,12 @@ namespace BX.SJ.Collections
             /// Renews handle if the previously pointed stack is known to be valid, but has wrong heap reference.
             /// <br>This can happen if the stack resizes.</br>
             /// </summary>
-            public readonly Handle Renew(ref SJValueStack<T> v, bool keepVersion = true)
+            /// <param name="keepVersion">If false, <see cref="version"/> of the handle is validated.
+            /// If the versions do not match on the former array (ex: it's not resized, but 
+            /// actually removed in the same array) it will return a stub.</param>
+            public readonly Handle Renew(ref SJValueStack<T> v)
             {
-                // This could have been mitigated with a `readonly ref` to the
-                // `readonly SJValueStack<T>`, but C# rightfully requests that
-                // any object that can be allocated solely in the stack must
-                // not go upwards, unless it's copied.
-                // (Even though Handle is a ref struct and even though I only
-                // return the borrow of the struct itself, not some other struct.
-                // But it could be assumed that it's some other struct in the context of it being called)
-                int ver = version;
-                if (!keepVersion)
-                {
-                    if (index >= 0 && index < v._stack.Length) ver = v._stack[index].version;
-                    if (ver != version) return Stub();
-                }
-                return new Handle(v._stack, index, ver);
+                return new Handle(v._stack, index, version);
             }
         }
 
@@ -203,8 +195,8 @@ namespace BX.SJ.Collections
             }
         }
 
-        readonly bool ICollection.IsSynchronized => _stack.IsSynchronized;
-        readonly object ICollection.SyncRoot => _stack.SyncRoot;
+        readonly bool ICollection.IsSynchronized => _stack?.IsSynchronized ?? default;
+        readonly object ICollection.SyncRoot => _stack?.SyncRoot;
 
         public readonly ref T this[int index]
         {

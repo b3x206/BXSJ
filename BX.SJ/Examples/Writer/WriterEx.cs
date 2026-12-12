@@ -38,7 +38,7 @@ namespace BX.SJ.Examples
             }
             else
             {
-                Debug.Fail("Fail. We are testing the code after all.");
+                Debug.Fail("This shouldn't happen.");
                 return;
             }
 
@@ -96,14 +96,14 @@ namespace BX.SJ.Examples
             // They do nothing outside of storing extra data about the next Key or Value entry.
             // There can be only one per key or value entry, and can exist for the root object.
             writer.WriteType("Root1");
-            if ((bool)writer.WriteType("Root2"))
+            if (!(bool)writer.WriteType("Root2"))
             {
-                writer.WriteNumber(1234.1234f);
-                Debug.Fail("You normally can't write two types at once");
+                Console.WriteLine($"Writing two types error : {writer.Error}");
             }
             else
             {
-                Console.WriteLine($"Error : {writer.Error}");
+                writer.WriteNumber(1234.1234f);
+                Debug.Fail("You normally can't write two types at once");
             }
             writer.Reset();
 

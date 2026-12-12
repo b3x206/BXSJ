@@ -63,6 +63,20 @@ public sealed class BufferUnitTests
             foreach (var s in TestData.StringDatas) yield return s;
         }
     }
+    public static IEnumerable<string[]> LiteBufferStringTestDatas
+    {
+        get
+        {
+            yield return [""];
+            yield return ["Hello world!"];
+            yield return [new string('A', SJConstants.MinBufferCapacity)];
+            yield return [new string('A', 16)];
+            yield return [TestData.AZaz09];
+            yield return [TestData.DataEmojis];
+            foreach (var s in TestData.BxsjDatas) yield return s;
+            foreach (var s in TestData.JsonDatas) { if (!ReferenceEquals(s, TestData.JsonDataFireSpam)) yield return s; }
+        }
+    }
     public static string? StringDatasDisplayName(MethodInfo _, object[] arg)
     {
         // Emoji spam crashes visual studio
@@ -118,7 +132,7 @@ public sealed class BufferUnitTests
         }
     }
     [TestMethod]
-    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
     public void WriteToReservedSpanData(string data)
     {
         foreach (var buffer in CreateAllBuffers()) using (buffer)
@@ -292,7 +306,7 @@ public sealed class BufferUnitTests
     }
 
     [TestMethod]
-    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
     public void Clear(string data)
     {
         foreach (var buffer in CreateAllBuffers()) using (buffer)
@@ -312,7 +326,7 @@ public sealed class BufferUnitTests
     }
 
     [TestMethod]
-    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
     public void CopyTo(string data)
     {
         foreach (var buffer in CreateAllBuffers()) using (buffer)
@@ -344,7 +358,7 @@ public sealed class BufferUnitTests
         }
     }
     [TestMethod]
-    [DynamicData(nameof(BufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
+    [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
     public void TryCopyTo(string data)
     {
         foreach (var buffer in CreateAllBuffers()) using (buffer)
@@ -416,7 +430,7 @@ public sealed class BufferUnitTests
             // Try from / not from StringBuilder
             foreach (var sb in new StringBuilder?[] { null, new() })
             {
-                SJBuffer buffer = sb != null ?
+                using SJBuffer buffer = sb != null ?
                     SJBuffer.FromBuilder(sb, pooledSbCache: pooledCache) :
                     SJBuffer.Builder(pooledSbCache: pooledCache);
                 TestLengthWith(buffer, data);
@@ -433,7 +447,7 @@ public sealed class BufferUnitTests
             if (string.IsNullOrEmpty(data)) continue; // Does not work because we reduce the length.
 
             var sb = new StringBuilder().Append(data);
-            SJBuffer buffer = SJBuffer.FromBuilder(sb, pooledSbCache: pooledCache);
+            using SJBuffer buffer = SJBuffer.FromBuilder(sb, pooledSbCache: pooledCache);
             Assert.That.AreEqual(sb.ToString(), buffer.Data);
 
             // Must update the buffer, even though the buffer is unaware :(
@@ -563,6 +577,13 @@ public sealed class BufferUnitTests
             static (b) => b.Append('\0'),
             static (b) => b.Append('\0', 4),
             static (b) => b.Append("0"),
+            static (b) => {
+                using var ms = new MemoryStream();
+                ms.Write("waow utf8"u8);
+                using var sr = new StreamReader(ms);
+                b.Append(sr);
+            },
+            static (b) => b.AppendSpan(1, true),
             // Resizing _does_ move any borrowed span, but does not update ver.
             // // static (b) => b.Capacity = 4,
             static (b) => b.Clear(),

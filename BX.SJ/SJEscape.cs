@@ -70,7 +70,7 @@ namespace BX.SJ
         private static void SbAppendSpan(StringBuilder sb, ReadOnlySpan<char> c) => sb.Append(c);
 
         /// <summary>
-        /// Escapes <paramref name="content"/> according to rfc4627 / Json. 
+        /// Escapes <paramref name="content"/> according to Json. 
         /// Does not surround <paramref name="content"/> with '"' character, but escapes for that.
         /// </summary>
         /// <param name="appendAction">Action called when a character is to be appended into the arbitrary buffer.</param>
@@ -178,6 +178,7 @@ namespace BX.SJ
 
             return count;
         }
+        /// <returns>The resulting string. If <paramref name="content"/> is null or empty, it returns <see cref="string.Empty"/>.</returns>
         /// <inheritdoc cref="Escape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Escape(ReadOnlySpan<char> content, bool asciiOnly = false)
         {
@@ -185,6 +186,7 @@ namespace BX.SJ
             Escape(sb, SbAppendSpan, content, asciiOnly);
             return sb.ToString();
         }
+        /// <returns>The resulting string. If <paramref name="content"/> is null or empty, it returns <see cref="string.Empty"/>.</returns>
         /// <inheritdoc cref="Escape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Escape(string content, bool asciiOnly = false)
         {
@@ -320,6 +322,7 @@ namespace BX.SJ
 
             return count;
         }
+        /// <returns>The resulting string. If <paramref name="content"/> is null or empty, it returns <see cref="string.Empty"/>.</returns>
         /// <inheritdoc cref="Unescape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
         public static string Unescape(ReadOnlySpan<char> content, bool allowInvalidEscapes = true)
         {
@@ -327,8 +330,8 @@ namespace BX.SJ
             Unescape(sb, SbAppendSpan, content, allowInvalidEscapes);
             return sb.ToString();
         }
+        /// <returns>The resulting string. If <paramref name="content"/> is null or empty, it returns <see cref="string.Empty"/>.</returns>
         /// <inheritdoc cref="Unescape{TSelf}(TSelf, AppendAction{TSelf}, ReadOnlySpan{char}, bool)"/>
-        /// <returns><see cref="string.Empty"/> if <paramref name="content"/> is null or empty, otherwise the escaped string.</returns>
         public static string Unescape(string content, bool allowInvalidEscapes = true)
         {
             if (string.IsNullOrEmpty(content)) return string.Empty;

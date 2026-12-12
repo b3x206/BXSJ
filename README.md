@@ -99,7 +99,7 @@ static Vector3 ReadVector3(SJReader reader, SJReader.Value root) { /*...*/ } // 
 var initialPosition = new Vector3(1f, 2f, 3f);
 var position = initialPosition;
 
-var writer = new SJWriter()
+using var writer = new SJWriter(SJBuffer.Pooled()) // If you are borrowing from ArrayPool<char>, this is needed.
 {
     // Enable pretty printing
     indentSize = 4,
@@ -127,8 +127,7 @@ Console.WriteLine($"Saved Position : {data}, Read Position : {position}, Equals 
 
 ## Migration 2.x -> 4.x
 Note: 4.x simplifies and makes the library less extensible.
-If extensibility is required, it is recommended to update to 2.1.0 instead. (will be RC and may have API breakage, I will try to fix those)
-> (which also adds types, and some 3.x changes are reverted)
+If extensibility is required, it is recommended to update to 3.0 instead. (will be RC and may have API breakage, I will try to fix those)
 
 1. Classes are no longer extensible. This means you cannot inherit `SJReader`, `SJWriter` or any of `SJBuffer`.
 2. All data is read through either `ReadOnlySpan<char>` `SJReadOnlyBuffer`. You must initialize your data like this:
