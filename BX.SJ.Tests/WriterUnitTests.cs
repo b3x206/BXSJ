@@ -666,6 +666,7 @@ public sealed class WriterUnitTests
     {
         using var r = CreateWriter();
         r.MaxStateCount = count;
+        Assert.AreEqual(count, r.MaxStateCount);
 
         // Stacking does not set error.
         for (int i = 0; i < count; i++) r.PushState();

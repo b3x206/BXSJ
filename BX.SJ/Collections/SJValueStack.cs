@@ -55,6 +55,10 @@ namespace BX.SJ.Collections
 
         public readonly ref struct Handle
         {
+            // TODO :
+            // Could replicate this https://github.com/CommunityToolkit/dotnet/blob/b49832133156e5d47e83a275a533eef8354660e6/CommunityToolkit.HighPerformance/Ref%7BT%7D.cs to have a ref to the SJValueStack
+            // > Though this would require us to track the lifetimes,
+            //   otherwise the value stack could be gone and the handle may point to an invalid place.
             private readonly (T value, int version)[] _ownerStack;
 
             public readonly int index;
@@ -68,7 +72,6 @@ namespace BX.SJ.Collections
             /// <summary>
             /// Returns <see langword="true"/> for strictly stub values, not for invalid values.
             /// </summary>
-
             public readonly bool IsStub => index < 0 || _ownerStack == null;
 
             // A roslyn analyzer emitting a warning if the result of this is stored would be great here.

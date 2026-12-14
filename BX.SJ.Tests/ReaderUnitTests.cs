@@ -152,6 +152,7 @@ public sealed class ReaderUnitTests
     }
 
     // - Tests
+    // SJReader
     [TestMethod]
     [Timeout(TestTimeouts.Short)]
     [DynamicData(nameof(JsonRootDatas), typeof(TestData))]
@@ -626,15 +627,27 @@ Fields + Properties available : {fieldsAndProperties}");
         try
         {
             reader.maxDataLength = limit;
+            reader.allowTypes = true;
 
-            TestWith(reader, [
-                CreateWithNEntries(SJType.Array, limit + 1),
-                CreateWithNEntries(SJType.Object, limit + 1)
-            ]);
+            // Root datas
+            string[] datas = [
+                // SJType.Number
+                new string('1', limit + 1),
+                // SJType.String
+                $"\"{new string('a', limit + 1)}\"", // Key is equalivent to this
+                // Literals are not subject to limit.
+                // Object and Array are subject to other limit.
+                // SJType.Type
+                $"({new string('a', limit + 1)})null",
+                $"(\"{new string('a', limit + 1)}\")null",
+            ];
+
+            TestWith(reader, datas);
         }
         finally
         {
             reader.maxDataLength = 0;
+            reader.allowTypes = false;
         }
     }
     [TestMethod]
@@ -1148,5 +1161,153 @@ Fields + Properties available : {fieldsAndProperties}");
         r.Reset();
 
         Assert.Throws<SJReader.ReaderException>(() => ReadWithTokens(r, true));
+    }
+
+    // SJReader.Value*
+    public static IEnumerable<object[]> ValueTestDatas => [
+        ["1234", SJType.Number],
+        ["\"AAAAAA\"", SJType.String],
+        ["/* hhh */", SJType.Comment],
+        ["/* hhh */", SJType.Error],
+    ];
+    [TestMethod]
+    [DynamicData(nameof(ValueTestDatas))]
+    public void ValueInfoToOthers(string data, SJType type)
+    {
+        SJReader.ValueInfo vi = new()
+        {
+            depth = 0,
+            type = type,
+            start = 0,
+            end = data.Length,
+        };
+
+        var bufferValue = vi.ToBufferValue(data);
+        Assert.That.AreEqual(data, bufferValue.Slice());
+        Assert.AreEqual(vi, bufferValue.i);
+        Assert.AreEqual(data.Length, bufferValue.Length);
+
+        var stdValue = vi.ToValue(data);
+        Assert.That.AreEqual(data, stdValue.Slice());
+        Assert.AreEqual(vi, stdValue.i);
+        Assert.AreEqual(data.Length, bufferValue.Length);
+    }
+    [TestMethod]
+    [DynamicData(nameof(ValueTestDatas))]
+    public void BufferValueConversions(string data, SJType type)
+    {
+        SJReader.BufferValue bufValue1 = new(data)
+        {
+            i = new()
+            {
+                depth = 0,
+                type = type,
+                start = 0,
+                end = data.Length,
+            }
+        };
+        Assert.That.AreEqual(data, bufValue1.Slice());
+
+        var stdValue = bufValue1.ToValue();
+        Assert.IsTrue(stdValue.HasBuffer);
+        Assert.That.AreEqual(data, stdValue.Slice());
+        Assert.AreEqual(bufValue1.i, stdValue.i);
+
+        var bufValue2 = stdValue.ToBufferValue();
+        Assert.That.AreEqual(data, bufValue2.Slice());
+        Assert.AreEqual(bufValue1.i, bufValue2.i);
+    }
+    [TestMethod]
+    [DynamicData(nameof(ValueTestDatas))]
+    public void StandardValueConversions(string data, SJType type)
+    {
+        bool[] hasBuffers = [true, false];
+        foreach (bool hasBuffer in hasBuffers)
+        {
+            // TODO : This is sort of a footgun, you should specify ROBuffer to get None.
+            SJReader.Value value = new(data, hasBuffer ? data : default(SJReadOnlyBuffer))
+            {
+                i = new()
+                {
+                    depth = 0,
+                    type = type,
+                    start = 0,
+                    end = data.Length,
+                }
+            };
+            Assert.That.AreEqual(data, value.Slice());
+
+            Assert.AreEqual(hasBuffer, value.HasBuffer);
+            if (hasBuffer)
+            {
+                var bv = value.ToBufferValue();
+                Assert.That.AreEqual(data, bv.Slice());
+                Assert.AreEqual(value.i, bv.i);
+            }
+            else
+            {
+                Assert.That.Throws<InvalidOperationException, SJReader.Value>(value, static v => v.ToBufferValue());
+            }
+        }
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ValueTestDatas))]
+    public void NegativeRangedDoesNotSlice(string data, SJType type)
+    {
+        SJReader.ValueInfo vi = new()
+        {
+            depth = 0,
+            type = type,
+            start = 1,
+            end = 0,
+        };
+
+        const string Fallback = "<Invalid>";
+        var bufferValue = vi.ToBufferValue(data);
+        Assert.AreEqual(vi, bufferValue.i);
+        Assert.Throws<InvalidOperationException>(() => bufferValue.Slice());
+        Assert.That.AreEqual(Fallback, bufferValue.TrySlice(Fallback));
+        Assert.IsFalse(bufferValue.TrySlice(out _));
+
+        var stdValue = vi.ToSpanValue(data);
+        Assert.AreEqual(vi, stdValue.i);
+        Assert.That.Throws<InvalidOperationException, SJReader.Value>(stdValue, v => v.Slice());
+        Assert.That.AreEqual(Fallback, stdValue.TrySlice(Fallback));
+        Assert.IsFalse(stdValue.TrySlice(out _));
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(ValueTestDatas))]
+    public void ValueToStringsConsistent(string data, SJType type)
+    {
+        // Eh. Joining DynamicData is possible (with another property).
+        bool[] withPrevTypes = [true, false];
+        SJTypeVariant[] variants = [SJTypeVariant.None, SJTypeVariant.MultiComment];
+
+        foreach (bool withPrevType in withPrevTypes)
+        {
+            foreach (SJTypeVariant variant in variants)
+            {
+                SJReader.ValueInfo vi = new()
+                {
+                    depth = 0,
+                    type = type,
+                    start = 0,
+                    end = data.Length,
+                    prevType = withPrevType ? type : default,
+                    variant = variant
+                };
+
+                // Preferably, ValueInfo.ToString should contain information
+                string? viString = vi.ToString();
+                Assert.That.IsNotNullOrEmpty(viString);
+
+                Assert.AreEqual(viString, vi.ToBufferValue(data).ToString());
+                // ↓ Not much difference, both correspond to the same type. One just has a buffer.
+                Assert.AreEqual(viString, vi.ToSpanValue(data).ToString());
+                Assert.AreEqual(viString, vi.ToValue(data).ToString());
+            }
+        }
     }
 }

@@ -1,4 +1,6 @@
 ﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace BX.SJ.Tests;
@@ -107,16 +109,16 @@ public static class AssertEx
 
         return message;
     }
-    public static void IsNullOrEmpty(this Assert _, string? data) => IsNullOrEmpty(_, data, null);
-    public static void IsNullOrEmpty(this Assert _, string? data, string? message)
+    public static void IsNullOrEmpty(this Assert _, string? data, string? message = null)
     {
         Assert.IsTrue(string.IsNullOrEmpty(data), message ?? $"Expected string data to be null or empty, got '{data}'");
     }
-    public static void IsNotNullOrEmpty(this Assert _, string? data) => IsNotNullOrEmpty(_, data, null);
-    public static void IsNotNullOrEmpty(this Assert _, string? data, string? message)
+    public static void IsNotNullOrEmpty(this Assert _, [NotNull] string? data, string? message = null)
+#pragma warning disable CS8777 // Parameter must have a non-null value when exiting.
     {
         Assert.IsFalse(string.IsNullOrEmpty(data), message ?? $"Expected string data to be not null or empty, got {(data is null ? "null data" : "empty data")} instead");
     }
+#pragma warning restore CS8777 // Parameter must have a non-null value when exiting.
 
     private static void To4DigitHex(char c, int index, ref Span<char> chars)
     {
@@ -241,8 +243,8 @@ public static class AssertEx
         {
             if (!comparer.Equals(v, value))
             {
-                string? from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
-                string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
+                string? from = Result<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
+                string? expected = Result<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
                 Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t)));
                 return;
             }
@@ -257,8 +259,8 @@ public static class AssertEx
         {
             if (!comparer.Equals(v, value))
             {
-                string? @from = ValueResult<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
-                string? expected = ValueResult<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
+                string? @from = Result<string>.Try(v, s => s?.ToString()).TryUnwrap("{error}");
+                string? expected = Result<string>.Try(value, s => s?.ToString()).TryUnwrap("{error}");
                 Assert.Fail(GetMessage<(int, string?, string?)>((i, from, expected), message, (t) => GetAllQueryMessage(t)));
                 return;
             }
@@ -295,5 +297,30 @@ public static class AssertEx
     {
         ArgumentNullException.ThrowIfNull(reader);
         Assert.IsFalse(reader.HasError, GetMessage(message, $"Reader does not have any error (for noexcept test). Error value:<{reader.Error}>"));
+    }
+
+    public static void Throws<TException, TSelf>(this Assert _, TSelf self, Action<TSelf> action, string? message = null, [CallerArgumentExpression(nameof(action))] string? expr = null)
+        where TException : Exception
+        where TSelf : allows ref struct
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        Exception? thrown = null;
+        try
+        {
+            action(self);
+        }
+        catch (Exception e)
+        {
+            thrown = e;
+            if (e is not TException) goto _Fail;
+            else return;
+        }
+
+    _Fail:
+        Assert.Fail(GetMessage((thrown, expr), message, static (t) => t.thrown switch {
+            null => $"Expected an exception of type (or deriving) '{typeof(TException).FullName}' to be thrown, but nothing was thrown.\nExpression : {t.expr}",
+            not null => $"Expected an exception of type (or deriving) '{typeof(TException).FullName}', got '{t.thrown.GetType()}' instead.\nExpression : {t.expr}\nDetails : {t.thrown}"
+        }));
     }
 }

@@ -79,7 +79,7 @@ public sealed class ReadOnlyBufferUnitTests
 
     [TestMethod]
     [DynamicData(nameof(LiteBufferStringTestDatas), DynamicDataDisplayName = nameof(StringDatasDisplayName))]
-    public void IsValid(string data)
+    public void IsValidPostDispose(string data)
     {
         foreach (SJReadOnlyBuffer buffer in CreateAllBuffers(data, out var p))
         {
@@ -105,6 +105,7 @@ public sealed class ReadOnlyBufferUnitTests
 
         // Creating invalid buffer is invalid
         Assert.IsFalse(new SJReadOnlyBuffer().IsValid);
+        Assert.IsFalse(default(SJReadOnlyBuffer).IsValid);
     }
 
     [TestMethod]

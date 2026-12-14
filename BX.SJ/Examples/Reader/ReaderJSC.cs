@@ -12,7 +12,7 @@ namespace BX.SJ.Examples
             if (root.i.type != SJType.Object) throw new ArgumentException("Config node type must be object", nameof(root));
 
             string entrySum = "";
-            SJReader.Value key = SJReader.Value.Error();
+            SJReader.Value key = SJReader.Value.Error;
             while (reader.IterateObjectEntries(root, out var value))
             {
                 switch (value.i.type)

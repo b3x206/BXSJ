@@ -32,7 +32,7 @@ namespace BX.SJ
     /// <summary>
     /// Inferred type variant, containing more information about the value.
     /// </summary>
-    public enum SJTypeVariant : int // ! Underlying type may change in future versions.
+    public enum SJTypeVariant : ushort
     {
         None,
 
@@ -98,7 +98,7 @@ namespace BX.SJ
         }
         // It's annoying to repeat the methods for the Value types.
         // Alternative would slow the code down (interfaces), would be ugly (static utility class), or is unfeasible (again, interfaces on ref struct)
-        public struct ValueInfo
+        public struct ValueInfo : IEquatable<ValueInfo>
         {
             public SJType type, prevType;
             public SJTypeVariant variant;
@@ -110,7 +110,11 @@ namespace BX.SJ
             /// </summary>
             public ushort depth;
 
-            public readonly Value ToValue(ReadOnlySpan<char> c) => new Value(c, null) { i = this };
+            // Prefer to use ReadOnlyBuffer for System.String literals
+            // The other cannot be stored as a "buffer value", even if it's needed to be processed as a Value.
+            // Both classes have similar methods
+            public readonly Value ToSpanValue(ReadOnlySpan<char> c) =>
+                new Value(c, null) { i = this };
             public readonly Value ToValue(SJReadOnlyBuffer b)
             {
                 if (!b.IsValid) throw new ArgumentNullException(nameof(b));
@@ -122,9 +126,18 @@ namespace BX.SJ
                 return new BufferValue(b) { i = this };
             }
 
-            public override readonly string ToString()
+            public override readonly string ToString() => (variant, prevType) switch
             {
-                return $"[SJReader.ValueInfo] type:{type}, start:{start}, end:{end}, depth:{depth}";
+                (SJTypeVariant.None, SJType.Error) /**/ => $"[SJReader.ValueInfo] type:{type}, start:{start}, end:{end}, depth:{depth}",
+                (_, SJType.Error)                  /**/ => $"[SJReader.ValueInfo] type:{type}, variant:{variant}, start:{start}, end:{end}, depth:{depth}",
+                (SJTypeVariant.None, _)            /**/ => $"[SJReader.ValueInfo] type:{type}, prevType:{prevType}, start:{start}, end:{end}, depth:{depth}",
+                _                                  /**/ => $"[SJReader.ValueInfo] type:{type}, prevType:{prevType}, variant:{variant} start:{start}, end:{end}, depth:{depth}",
+            };
+            public readonly bool Equals(ValueInfo other)
+            {
+                return type == other.type && prevType == other.prevType &&
+                    variant == other.variant && start == other.start && end == other.end &&
+                    depth == other.depth;
             }
         }
         /// <summary>
@@ -173,10 +186,7 @@ namespace BX.SJ
                 return buffer.Slice(i.start, Length);
             }
 
-            public readonly Value ToValue()
-            {
-                return i.ToValue(buffer);
-            }
+            public readonly Value ToValue() => i.ToValue(buffer);
             public static explicit operator Value(BufferValue v) => v.ToValue();
 
             public override readonly string ToString() => i.ToString();
@@ -186,10 +196,15 @@ namespace BX.SJ
         /// </summary>
         public ref struct Value
         {
-            // <= 32 bytes
+            // On amd64, sizeof(ReadOnlySpan<char>) is 16
             private readonly ReadOnlySpan<char> data;
-            private readonly SJReadOnlyBuffer buffer;
-            public ValueInfo i;
+            // ! : Makes Value > 32 bytes even if
+            //     there is no buffer info. Should be a Ref<T> or ref type to the heap.
+            // Must profile (ROBuffer as class vs struct) before deciding.
+            // Although if the SJReadOnlyBuffer data changes quite a bit (meaning that as class = allocation),
+            // it should be pooled (no, because that would mean IDisposable) or idk.
+            private readonly SJReadOnlyBuffer buffer; // 44
+            public ValueInfo i; // 16
 
             public Value(ReadOnlySpan<char> data, SJReadOnlyBuffer buffer)
             {
@@ -208,8 +223,8 @@ namespace BX.SJ
                 i.variant = SJTypeVariant.None;
             }
 
-            public static Value Error() => new Value(SJType.Error);
-            public static Value Null() => new Value(SJType.Null);
+            public static Value Error => new Value(SJType.Error);
+            public static Value Null => new Value(SJType.Null);
 
             public readonly int Length
             {
@@ -255,38 +270,18 @@ namespace BX.SJ
             {
                 public readonly SJType type;
                 public int count;
-                public readonly bool Invalid => type switch
-                {
-                    SJType.Object => false,
-                    SJType.Array => false,
-                    _ => true
-                };
+                public readonly bool Valid => type switch { SJType.Error => false, SJType.End => false, _ => true } && count >= 0;
 
                 public Stacked(SJType type)
                 {
-                    this.type = type switch
-                    {
-                        SJType.Object => type,
-                        SJType.Array => type,
-                        _ => throw new ArgumentException("Supplied stateful type must be Object or Array only", nameof(type))
-                    };
+                    this.type = type;
                     count = 0;
                 }
                 public static implicit operator Stacked(SJType t) => new Stacked(t);
-
-                public override readonly string ToString()
-                {
-                    if (Invalid) return "invalid stacked state";
-                    else return $"type={type}, valueCount={count}";
-                }
             }
 
             internal string _error;
-            public int depth
-            {
-                readonly get => stack.Count;
-                internal set => stack.Count = value;
-            }
+            public readonly int depth => stack.Count;
             public int current;
             public ValueInfo lastKey;
             public ValueInfo lastType;
@@ -719,13 +714,14 @@ namespace BX.SJ
             S.current++;
 
             // \s*(.*)\s*(*/|\n)
-            int endState = 0;
+            int endState = 0, l = 0;
             start = S.current;
             while (S.current < data.Length)
             {
                 ch = data.AtUpper(S.current);
                 switch (variant)
                 {
+                    // Considered token
                     case SJTypeVariant.SingleComment:
                         switch (ch)
                         {
@@ -762,6 +758,8 @@ namespace BX.SJ
 
             _MainLoopContinue:
                 S.current++;
+                if (maxCommentLength > 0 && ++l > maxCommentLength)
+                    return WithError((-1, -1), "Exceeded maximum comment data length");
             }
         _BreakOuter:
             // A second iteration is possible now to trim the result.
@@ -942,7 +940,7 @@ namespace BX.SJ
         private UsesBufferScope UsesBuffer() => new UsesBufferScope(this);
         public Value Read()
         {
-            if (!GetBuffer(out var chars)) return Value.Error();
+            if (!GetBuffer(out var chars)) return Value.Error;
             using (UsesBuffer()) return Read(chars);
         }
         /// <summary>
@@ -957,7 +955,7 @@ namespace BX.SJ
         {
             // Cannot keep the last read Span<char> (could keep info, but that would be either unsafe or just Length), so if the data
             // changes while reading there isn't much of a way to prevent footguns. Only the changes on heap data can be noticed.
-            var result = new Value(data, dataIsBuffer ? _buffer : null);
+            var result = new Value(data, dataIsBuffer ? _buffer : default(SJReadOnlyBuffer));
             S.ended = HasError;
         _Top:
             if (HasError)
@@ -972,12 +970,17 @@ namespace BX.SJ
                 Error = $"Exceeded maximum depth {maxDepth}";
                 goto _Top;
             }
+            if (S.current < 0)
+            {
+                Error = "Current index out of range, Reset the reader";
+                goto _Top;
+            }
             if (S.current >= data.Length)
             {
                 // Reaching end of document is no longer an error, but it should return an empty "error" value.
                 if (S.readValueCount <= 0)
                 {
-                    Error = "Empty data"; // Except when there is no values
+                    Error = "Empty data or current index out of range"; // Except when there is no values
                     goto _Top;
                 }
 
@@ -997,7 +1000,7 @@ namespace BX.SJ
                 return result;
             }
 
-            char ch = data.At(S.current);
+            char ch = data[S.current];
             // Skip : White Space
             if (char.IsWhiteSpace(ch))
             {
@@ -1039,10 +1042,9 @@ namespace BX.SJ
             {
                 if (S.HasStackValues)
                 {
-                    ref var st = ref S.stack.PeekValue();
                     if (ch == ':')
                     {
-                        if (st.type != SJType.Object)
+                        if (S.stack.PeekValue().type != SJType.Object)
                         {
                             Error = "Unexpected ':' in array";
                             goto _Top;
@@ -1250,7 +1252,7 @@ namespace BX.SJ
         /// <exception cref="InvalidOperationException"></exception>
         public void DiscardUntil(ReadOnlySpan<char> data, int depth)
         {
-            var value = Value.Null();
+            var value = Value.Null;
             while (!S.ended && S.depth != depth && value.i.type != SJType.Error)
             {
                 value = Read(data);
@@ -1274,7 +1276,7 @@ namespace BX.SJ
         {
             if (value.i.type != SJType.Array)
             {
-                result = Value.Error();
+                result = Value.Error;
                 return false;
             }
 
@@ -1290,7 +1292,7 @@ namespace BX.SJ
             {
                 case SJType.Error:
                 case SJType.End:
-                    result = Value.Error();
+                    result = Value.Error;
                     return false;
 
                 default:
@@ -1322,7 +1324,7 @@ namespace BX.SJ
                 }
             }
 
-            result = Value.Error();
+            result = Value.Error;
             return false;
         }
         /// <summary>
@@ -1335,7 +1337,7 @@ namespace BX.SJ
         {
             if (value.i.type != SJType.Object)
             {
-                result = Value.Error();
+                result = Value.Error;
                 return false;
             }
 
@@ -1345,7 +1347,7 @@ namespace BX.SJ
             {
                 case SJType.Error:
                 case SJType.End:
-                    result = Value.Error();
+                    result = Value.Error;
                     return false;
 
                 default:
@@ -1391,7 +1393,7 @@ namespace BX.SJ
                         continue;
 
                     default:
-                        if (!gotKey) key = S.lastKey.ToValue(data);
+                        if (!gotKey) key = S.lastKey.ToSpanValue(data);
                         value = result;
                         return true;
                 }
@@ -1399,7 +1401,7 @@ namespace BX.SJ
 
         _Fail:
             // did not find next Value, or IterateObject returned error.
-            key = value = Value.Error();
+            key = value = Value.Error;
             return false;
         }
         /// <summary>

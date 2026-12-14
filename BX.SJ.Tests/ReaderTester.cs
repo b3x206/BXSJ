@@ -402,7 +402,7 @@ public static class ReaderTester
                     bool first = true;
                     sb.Append('{');
 
-                    SJReader.Value k = SJReader.Value.Error();
+                    SJReader.Value k = SJReader.Value.Error;
                     while (reader.IterateObjectEntries(root, out var v))
                     {
                         switch (v.i.type)

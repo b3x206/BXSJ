@@ -479,6 +479,7 @@ namespace BX.SJ
         {
             CheckDisposed();
 
+            if (count <= 0) return;
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");
@@ -501,6 +502,7 @@ namespace BX.SJ
             CheckDisposed();
 
             int dl = data.Length;
+            if (dl <= 0) return;
             EnsureCapacity(Length + dl);
             switch (type)
             {
@@ -566,6 +568,7 @@ namespace BX.SJ
         {
             CheckDisposed();
 
+            if (size <= 0) return Span<char>.Empty;
             switch (type)
             {
                 default: throw new InvalidOperationException($"Invalid buffer type : {type}");

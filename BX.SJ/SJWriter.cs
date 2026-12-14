@@ -87,28 +87,18 @@ namespace BX.SJ
                 /// <summary>
                 /// Whether if this entry is valid or not.
                 /// </summary>
-                public readonly bool Valid => type != SJType.Error && type != SJType.End && count >= 0;
+                public readonly bool Valid => type switch { SJType.Error => false, SJType.End => false, _ => true } && count >= 0;
                 public Stacked(SJType type)
                 {
                     this.type = type;
                     count = 0;
                 }
                 public static implicit operator Stacked(SJType type) => new Stacked(type);
-
-                public override readonly string ToString()
-                {
-                    if (!Valid) return $"[{base.ToString()}]";
-                    return $"[{base.ToString()}] type={type}, count={count}";
-                }
             }
 
             internal string _error;
             public int count;
-            public int depth
-            {
-                readonly get => stack.Count;
-                internal set => stack.Count = value;
-            }
+            public readonly int depth => stack.Count;
             public Expect expect;
             public FormatExpect fmtExpect; // Newline is done first, then indent. Is not needed to be stacked
 
@@ -126,7 +116,7 @@ namespace BX.SJ
             public bool WrittenTrailingComma { get; private set; }
 
             public SJValueStack<Stacked> stack;
-            public readonly bool HasStackValue => depth > 0;
+            public readonly bool HasStackValues => depth > 0;
 
             public readonly void CopyTo(ref State s)
             {

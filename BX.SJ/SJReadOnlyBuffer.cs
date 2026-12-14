@@ -18,8 +18,10 @@ namespace BX.SJ
             CopiedMemory,
         }
 
+        // Should compact these, or contain the buffer as a strongly typed, yet boxed, reference.
+        // (As the data that it contains shouldn't mutate)
         public readonly Type type;
-        private readonly SJBuffer parent; // The buffer will stay a class anyway, it's meant to be written into.
+        private readonly SJBuffer parent;
         private readonly string data;
         // Unless a safe hashing algorithm is used, using mutable resources
         // are slightly dangerous, if your application processes data
@@ -52,6 +54,7 @@ namespace BX.SJ
         {
             get
             {
+                
                 if (Mutable) // Immutable resources return 0
                 {
                     switch (type)

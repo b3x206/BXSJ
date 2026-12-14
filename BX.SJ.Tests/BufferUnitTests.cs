@@ -6,7 +6,7 @@ namespace BX.SJ.Tests;
 [TestClass]
 public sealed class BufferUnitTests
 {
-    private static IEnumerable<(SJBuffer.Type type, ValueResult<SJBuffer> buffer)> TryCreateBuffersWithTypes(
+    private static IEnumerable<(SJBuffer.Type type, Result<SJBuffer> buffer)> TryCreateBuffersWithTypes(
         int capacity = SJConstants.MinBufferCapacity, int maxCapacity = 0
     )
     {
@@ -15,19 +15,19 @@ public sealed class BufferUnitTests
         // SJBuffer is "RAII", meaning nothing should be allocated if the constructor throws
         // ↑ TODO : Can be tested with a WeakReference
         return [
-            (SJBuffer.Type.CharArray,       /**/ ValueResult<SJBuffer>.Try(() =>
+            (SJBuffer.Type.CharArray,       /**/ Result<SJBuffer>.Try(() =>
                 SJBuffer.Allocated(capacity, maxCapacity))
             ),
-            (SJBuffer.Type.PooledCharArray, /**/ ValueResult<SJBuffer>.Try(() =>
+            (SJBuffer.Type.PooledCharArray, /**/ Result<SJBuffer>.Try(() =>
                 SJBuffer.Pooled(capacity, maxCapacity))
             ),
-            (SJBuffer.Type.StringBuilder,   /**/ ValueResult<SJBuffer>.Try(() =>
+            (SJBuffer.Type.StringBuilder,   /**/ Result<SJBuffer>.Try(() =>
                 SJBuffer.Builder(capacity, maxCapacity))
             ),
-            (SJBuffer.Type.CharArray,       /**/ ValueResult<SJBuffer>.Try(() =>
+            (SJBuffer.Type.CharArray,       /**/ Result<SJBuffer>.Try(() =>
                 SJBuffer.FromArray(new char[capacity], maxCapacity))
             ),
-            (SJBuffer.Type.StringBuilder,   /**/ ValueResult<SJBuffer>.Try(() =>
+            (SJBuffer.Type.StringBuilder,   /**/ Result<SJBuffer>.Try(() =>
                 SJBuffer.FromBuilder(maxCapacity > 0 ?
                     new StringBuilder(capacity, maxCapacity) :
                     new StringBuilder(capacity)))
@@ -573,6 +573,7 @@ public sealed class BufferUnitTests
     [TestMethod]
     public void VersionIncrementsAfter()
     {
+        // TODO : Add empty write tests. Shouldn't modify version.
         Action<SJBuffer>[] modifies = [
             static (b) => b.Append('\0'),
             static (b) => b.Append('\0', 4),
@@ -580,10 +581,13 @@ public sealed class BufferUnitTests
             static (b) => {
                 using var ms = new MemoryStream();
                 ms.Write("waow utf8"u8);
+                ms.Flush();
+                ms.Position = 0;
+
                 using var sr = new StreamReader(ms);
                 b.Append(sr);
             },
-            static (b) => b.AppendSpan(1, true),
+            static (b) => { if (b.Sliceable) { b.AppendSpan(1, true); } else { b.Append('\0'); } },
             // Resizing _does_ move any borrowed span, but does not update ver.
             // // static (b) => b.Capacity = 4,
             static (b) => b.Clear(),
